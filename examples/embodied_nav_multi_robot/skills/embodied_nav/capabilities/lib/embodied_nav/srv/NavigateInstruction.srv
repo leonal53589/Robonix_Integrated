@@ -1,0 +1,12 @@
+string task_id # Caller-supplied task identifier; generated automatically when empty.
+string instruction # Natural-language embodied navigation instruction for LightNav on Thor.
+bool mock_mode # If true, safely inspect Thor status and simulate run lifecycle without moving hardware.
+string peer_contract_id # Optional peer MCP contract ID to notify when navigation succeeds; empty disables handoff.
+string peer_provider_id # Optional target peer provider ID filter in Atlas.
+float64 timeout_s # Maximum wait seconds for navigation completion (<= 0 uses server default).
+---
+bool accepted # True if the navigation run was accepted and started asynchronously.
+string run_id # Unique run identifier used with navigate/status and navigate/cancel.
+string task_id # Effective task identifier bound to this run.
+string state # Initial RTDL run state (RUNNING when accepted, FAILED when rejected).
+string detail # Human-readable status or rejection reason.

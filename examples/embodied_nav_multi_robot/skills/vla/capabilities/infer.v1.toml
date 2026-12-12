@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/vla/infer"
+version = "1"
+kind = "skill"
+idl = "vla/srv/InferActions.srv"
+description = "Query an OpenPI policy with dual-arm observations for a bounded number of steps."
+
+[mode]
+type = "rpc"

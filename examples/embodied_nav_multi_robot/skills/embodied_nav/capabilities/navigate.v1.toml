@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/embodied_nav/navigate"
+version = "1"
+kind = "skill"
+idl = "embodied_nav/srv/NavigateInstruction.srv"
+description = "Start an asynchronous embodied navigation run via Thor LightNav console API and return a run_id for progress polling and cancellation."
+
+[mode]
+type = "rpc"

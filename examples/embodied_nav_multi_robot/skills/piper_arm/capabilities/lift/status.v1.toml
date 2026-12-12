@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/piper_arm/lift/status"
+version = "1"
+kind = "skill"
+idl = "piper_arm/srv/GetArmLiftStatus.srv"
+description = "Query live progress, joint angles, and terminal status of an asynchronous PiPER follower-arm lift run."
+
+[mode]
+type = "rpc"

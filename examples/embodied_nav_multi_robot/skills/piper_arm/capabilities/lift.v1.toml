@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/piper_arm/lift"
+version = "1"
+kind = "skill"
+idl = "piper_arm/srv/ArmLift.srv"
+description = "Start an asynchronous PiPER follower-arm incremental lift motion and return a run_id for progress polling and cancellation."
+
+[mode]
+type = "rpc"

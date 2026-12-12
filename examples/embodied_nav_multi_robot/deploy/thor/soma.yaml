@@ -1,0 +1,25 @@
+urdf:
+  path: ./thor_robot.urdf
+  root_link: base_link
+  model_name: thor_robot_a
+
+robot:
+  id: thor_robot_a
+  display_name: "Thor Mobile Dual-Arm Robot A"
+  family: mobile_manipulator
+  root_part: base
+  footprint:
+    base_frame: base_link
+    points:
+      - [0.42, 0.34]
+      - [0.42, -0.34]
+      - [-0.42, -0.34]
+      - [-0.42, 0.34]
+
+description:
+  summary: "Robot A on Thor (mobile chassis + embodied navigation wrapping LightNav console)."
+  can_do:
+    - "Execute natural-language embodied navigation instructions via LightNav console API."
+    - "Report live navigation telemetry and honor real-time cancellation."
+  cannot_do:
+    - "Direct low-level arm manipulation (reserved for upcoming VLA integration)."

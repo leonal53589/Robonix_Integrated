@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/classic_nav/navigate/cancel"
+version = "1"
+kind = "skill"
+idl = "classic_nav/srv/CancelMapGoal.srv"
+description = "Request cancellation of the specified run."
+
+[mode]
+type = "rpc"

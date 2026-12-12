@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/embodied_nav/navigate/status"
+version = "1"
+kind = "skill"
+idl = "embodied_nav/srv/GetNavigateStatus.srv"
+description = "Query live progress, pose, distance, speed, obstacle distance, and terminal result of an embodied navigation run."
+
+[mode]
+type = "rpc"

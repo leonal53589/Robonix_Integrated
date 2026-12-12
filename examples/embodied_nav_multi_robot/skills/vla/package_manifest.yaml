@@ -1,0 +1,22 @@
+manifestVersion: 1
+build: bash scripts/build.sh
+start: bash scripts/start.sh
+package:
+  name: robonix.skill.vla
+  version: 0.1.0
+  description: Query an OpenPI policy with dual-arm observations for a bounded number
+    of steps.
+  tags:
+  - skill
+  - robonix
+  maintainers:
+  - leona
+  license: MulanPSL-2.0
+capabilities:
+- name: robonix/skill/vla/infer
+  transport: mcp
+- name: robonix/skill/vla/infer/status
+  transport: mcp
+- name: robonix/skill/vla/infer/cancel
+  transport: mcp
+depends: []

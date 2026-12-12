@@ -1,0 +1,9 @@
+description: LightNav 语言导航与局部路径执行
+requires: [system]
+exclusive: [base]
+modules: [Embodied_Navigation, project_slam]
+files:
+  - modules/Embodied_Navigation/deploy/thor/robotctl.py
+  - modules/Embodied_Navigation/closed_loop_bridge/lightnav_nav2_bridge.py
+  - modules/project_slam/src/odin_nav_sim/config/nav2_real.yaml
+thor_skills: [embodied_nav]

@@ -1,0 +1,17 @@
+[project]
+name = "robonix-skill-embodied-nav"
+version = "0.1.0"
+description = "Embodied navigation Robonix skill wrapping Thor LightNav console API."
+requires-python = ">=3.10"
+dependencies = [
+    "robonix-api",
+    "grpcio-tools",
+    "httpx",
+    "mcp",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+robonix-api = { path = "../../../../pylib/robonix-api", editable = true }

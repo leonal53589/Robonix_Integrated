@@ -1,0 +1,37 @@
+manifestVersion: 1
+name: thor-embodied-nav-deploy
+
+system:
+  atlas:
+    listen: 0.0.0.0:50051
+    log: info
+  soma:
+    listen: 0.0.0.0:50091
+    robot_yaml: ./soma.yaml
+    log: info
+  executor:
+    listen: ${ROBONIX_EXECUTOR_LISTEN}
+    log: info
+
+primitive: []
+
+service: []
+
+skill:
+  - name: embodied_nav
+    path: ../../skills/embodied_nav
+    config:
+      console_url: http://127.0.0.1:8090
+      peer_contract_id: ""
+      timeout_s: 180.0
+      mock_duration_s: 1.5
+  - name: piper_arm
+    path: ../../skills/piper_arm
+    config:
+      can_interface: ""
+      joint_index: 2
+      lift_delta_deg: 12.0
+      speed_pct: 15
+      hold_s: 1.0
+      timeout_s: 30.0
+      mock_duration_s: 1.2

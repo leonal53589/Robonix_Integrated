@@ -1,0 +1,19 @@
+[project]
+name = "robonix-skill-piper-arm"
+version = "0.1.0"
+description = "AgileX PiPER follower-arm Robonix skill for safe incremental lifting and cancellation."
+requires-python = ">=3.10"
+dependencies = [
+    "robonix-api",
+    "grpcio-tools",
+    "mcp",
+    "piper-sdk>=0.7.0a1",
+    "python-can>=4.0.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+robonix-api = { path = "../../../../pylib/robonix-api", editable = true }
+piper-sdk = { path = "../../../../modules/piper_sdk", editable = true }

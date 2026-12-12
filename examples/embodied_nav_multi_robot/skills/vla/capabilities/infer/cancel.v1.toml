@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/vla/infer/cancel"
+version = "1"
+kind = "skill"
+idl = "vla/srv/CancelInferActions.srv"
+description = "Request cancellation of the specified run."
+
+[mode]
+type = "rpc"

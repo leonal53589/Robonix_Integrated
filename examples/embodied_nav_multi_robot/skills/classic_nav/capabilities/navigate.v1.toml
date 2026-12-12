@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/classic_nav/navigate"
+version = "1"
+kind = "skill"
+idl = "classic_nav/srv/MapGoal.srv"
+description = "Navigate to a map pose in meters and radians using Nav2."
+
+[mode]
+type = "rpc"

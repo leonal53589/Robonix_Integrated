@@ -1,0 +1,24 @@
+manifestVersion: 1
+
+build: bash scripts/build.sh
+
+start: bash scripts/start.sh
+
+package:
+  name: robonix.skill.peer_receiver
+  version: 0.1.0
+  description: Peer arrival handoff receiver skill for cross-machine multi-robot coordination.
+  tags:
+    - skill
+    - multi-robot
+    - handoff
+    - robonix
+  maintainers:
+    - leona <3423046420@qq.com>
+  license: MulanPSL-2.0
+
+capabilities:
+  - name: robonix/skill/peer_receiver/notify_arrival
+    transport: mcp
+
+depends: []

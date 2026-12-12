@@ -1,0 +1,14 @@
+description: ODIN1 定位、Nav2 地图到点
+requires: [system]
+exclusive: [base]
+modules: [project_slam]
+files:
+  - modules/project_slam/scripts/run_thor_navigation.sh
+  - modules/project_slam/src/odin_nav_sim/launch/real_navigation.launch.py
+  - modules/project_slam/dependencies.repos
+thor_skills: [classic_nav]
+external:
+  cwd: modules/project_slam
+  env: {ENABLE_CONTROL: 'false', LAUNCH_RVIZ: 'false', THOR_DETACH: 'false'}
+  argv: [bash, scripts/run_thor_navigation.sh]
+skill_config: {classic_nav: {allow_nav2: false}}

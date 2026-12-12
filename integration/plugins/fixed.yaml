@@ -1,0 +1,6 @@
+description: PiPER 预设关节抬臂
+requires: [system]
+exclusive: [arm]
+modules: [piper_sdk]
+files: [modules/piper_sdk/piper_sdk/interface/piper_interface_v2.py]
+thor_skills: [piper_arm]

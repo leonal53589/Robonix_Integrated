@@ -1,0 +1,14 @@
+description: SongLing OpenPI 双臂推理客户端与训练
+requires: [system]
+exclusive: [arm]
+modules: [SongLing_Arm]
+files:
+  - integration/vla_mock.yaml
+  - modules/SongLing_Arm/vla/scripts/train_piper.py
+  - modules/SongLing_Arm/data-collecting/configs/dual_piperx.yaml
+  - modules/SongLing_Arm/data-collecting/piperx_toolkit/deploy/openpi_remote.py
+thor_skills: [vla]
+external:
+  cwd: modules/SongLing_Arm/data-collecting
+  argv: [python3, scripts/deploy_openpi_bimanual.py, --config, ../../../integration/vla_mock.yaml, --backend, mock, --camera-backend, mock, --observation-format, piperx, --chunk-size, '50', --max-steps, '1']
+skill_config: {vla: {port: 8000}}

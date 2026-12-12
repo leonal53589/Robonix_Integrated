@@ -1,0 +1,29 @@
+manifestVersion: 1
+
+build: bash scripts/build.sh
+
+start: bash scripts/start.sh
+
+package:
+  name: robonix.skill.embodied_nav
+  version: 0.2.0
+  description: Thor LightNav asynchronous embodied navigation skill with live status polling, cancellation, and peer handoff.
+  tags:
+    - skill
+    - navigation
+    - embodied
+    - multi-robot
+    - robonix
+  maintainers:
+    - leona <3423046420@qq.com>
+  license: MulanPSL-2.0
+
+capabilities:
+  - name: robonix/skill/embodied_nav/navigate
+    transport: mcp
+  - name: robonix/skill/embodied_nav/navigate/status
+    transport: mcp
+  - name: robonix/skill/embodied_nav/navigate/cancel
+    transport: mcp
+
+depends: []

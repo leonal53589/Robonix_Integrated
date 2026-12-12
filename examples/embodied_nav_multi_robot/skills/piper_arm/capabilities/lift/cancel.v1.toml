@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/piper_arm/lift/cancel"
+version = "1"
+kind = "skill"
+idl = "piper_arm/srv/CancelArmLift.srv"
+description = "Cancel an active PiPER follower-arm lift run and hold current posture safely."
+
+[mode]
+type = "rpc"

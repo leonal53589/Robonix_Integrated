@@ -1,0 +1,8 @@
+description: Robonix 总控、多机回执、SSE 与 Windows 工位
+files:
+  - system/atlas/Cargo.toml
+  - system/executor/Cargo.toml
+  - examples/embodied_nav_multi_robot/scripts/workflow_events.py
+  - examples/embodied_nav_multi_robot/web/server.py
+  - examples/embodied_nav_multi_robot/partner_windows/subscribe_and_run.py
+host_skills: [peer_receiver]

@@ -70,3 +70,9 @@ develop_specs/
 *.egg-info/
 
 testing/webots_rtdl
+
+# Generated Thor runtime state
+/modules/results/
+/modules/ros_sensor_local/
+/modules/native_build/
+/examples/embodied_nav_multi_robot/skills/*/uv.lock

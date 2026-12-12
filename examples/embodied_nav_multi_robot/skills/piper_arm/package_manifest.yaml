@@ -1,0 +1,30 @@
+manifestVersion: 1
+
+build: bash scripts/build.sh
+
+start: bash scripts/start.sh
+
+package:
+  name: robonix.skill.piper_arm
+  version: 0.1.0
+  description: AgileX PiPER follower-arm Robonix skill with read-only CAN discovery, smooth incremental lift, status polling, and cancellation.
+  tags:
+    - skill
+    - manipulation
+    - piper
+    - can
+    - multi-robot
+    - robonix
+  maintainers:
+    - leona <3423046420@qq.com>
+  license: MulanPSL-2.0
+
+capabilities:
+  - name: robonix/skill/piper_arm/lift
+    transport: mcp
+  - name: robonix/skill/piper_arm/lift/status
+    transport: mcp
+  - name: robonix/skill/piper_arm/lift/cancel
+    transport: mcp
+
+depends: []

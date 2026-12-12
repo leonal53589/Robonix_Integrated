@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/peer_receiver/notify_arrival"
+version = "1"
+kind = "skill"
+idl = "peer_receiver/srv/ArrivalNotification.srv"
+description = "Receive an arrival handoff notification from another robot and return a confirmation acknowledgement."
+
+[mode]
+type = "rpc"

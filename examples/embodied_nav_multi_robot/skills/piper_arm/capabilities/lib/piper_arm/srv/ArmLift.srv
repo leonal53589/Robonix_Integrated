@@ -1,0 +1,14 @@
+string task_id # Caller-supplied task identifier; generated automatically when empty.
+string can_interface # Target CAN interface name (e.g. can1) or serial:<usb_serial>; empty uses configured default.
+int64 joint_index # 1-based PiPER joint index (1..6, <=0 uses configured default joint 2).
+float64 lift_delta_deg # Relative joint delta in degrees (clamped to [-35, 35], 0 uses configured default).
+int64 speed_pct # Motion speed percentage (1..30, <=0 uses configured default 15).
+float64 hold_s # Seconds to hold the target pose after reaching lift delta (<0 uses default).
+bool mock_mode # If true, simulate safe joint motion without touching CAN hardware.
+float64 timeout_s # Maximum wait seconds for lift completion (<=0 uses server default).
+---
+bool accepted # True if the arm lift run was accepted and started asynchronously.
+string run_id # Unique run identifier used with lift/status and lift/cancel.
+string task_id # Effective task identifier bound to this run.
+string state # Initial RTDL run state (RUNNING when accepted, FAILED when rejected).
+string detail # Human-readable status or rejection reason.

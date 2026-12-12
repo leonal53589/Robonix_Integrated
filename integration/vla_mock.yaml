@@ -1,0 +1,7 @@
+backend: mock
+camera_backend: mock
+enable_on_connect: false
+cameras:
+  front: {backend: mock}
+  left_wrist: {backend: mock}
+  right_wrist: {backend: mock}

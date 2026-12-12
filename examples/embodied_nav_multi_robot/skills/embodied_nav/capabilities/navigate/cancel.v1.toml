@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/embodied_nav/navigate/cancel"
+version = "1"
+kind = "skill"
+idl = "embodied_nav/srv/CancelNavigate.srv"
+description = "Cancel an in-flight embodied navigation run immediately and trigger Thor LightNav /api/stop."
+
+[mode]
+type = "rpc"

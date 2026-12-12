@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/vla/infer/status"
+version = "1"
+kind = "skill"
+idl = "vla/srv/GetInferActionsStatus.srv"
+description = "Read progress and terminal result by run ID."
+
+[mode]
+type = "rpc"

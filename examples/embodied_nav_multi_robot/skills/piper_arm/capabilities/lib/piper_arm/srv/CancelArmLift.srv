@@ -1,0 +1,6 @@
+string run_id # Target arm lift run_id; empty cancels the active or latest run.
+---
+bool accepted # True if cancellation was accepted or the run is already CANCELED.
+string run_id # Resolved run identifier.
+string state # Resulting state (CANCELED or existing terminal state).
+string detail # Human-readable cancellation summary.

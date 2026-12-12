@@ -1,0 +1,21 @@
+manifestVersion: 1
+build: bash scripts/build.sh
+start: bash scripts/start.sh
+package:
+  name: robonix.skill.classic_nav
+  version: 0.1.0
+  description: Navigate to a map pose in meters and radians using Nav2.
+  tags:
+  - skill
+  - robonix
+  maintainers:
+  - leona
+  license: MulanPSL-2.0
+capabilities:
+- name: robonix/skill/classic_nav/navigate
+  transport: mcp
+- name: robonix/skill/classic_nav/navigate/status
+  transport: mcp
+- name: robonix/skill/classic_nav/navigate/cancel
+  transport: mcp
+depends: []

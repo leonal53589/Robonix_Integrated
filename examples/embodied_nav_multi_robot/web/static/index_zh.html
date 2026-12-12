@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Robonix 多机协同与具身导航总控台</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #161d24;
+      --border: #28333e;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --info: #58a6ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 20px; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px; line-height: 1.5;
+    }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+    }
+    .title { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #212a33; color: var(--muted); border: 1px solid var(--border);
+    }
+    .badge.ok { color: var(--accent); border-color: rgba(63,185,80,0.4); background: rgba(63,185,80,0.12); }
+    .badge.warn { color: var(--warn); border-color: rgba(210,153,34,0.4); background: rgba(210,153,34,0.12); }
+    .badge.err { color: var(--danger); border-color: rgba(248,81,73,0.45); background: rgba(248,81,73,0.14); }
+    .badge.info { color: var(--info); border-color: rgba(88,166,255,0.4); background: rgba(88,166,255,0.12); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+    }
+    .card h2 { margin: 0 0 12px 0; font-size: 15px; color: var(--info); display: flex; justify-content: space-between; align-items: center; }
+    .kv { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; font-size: 13px; }
+    .kv .k { color: var(--muted); }
+    .kv .v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+    textarea, input, select {
+      width: 100%; background: #0d1117; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 10px; font-size: 13px;
+    }
+    textarea { min-height: 68px; resize: vertical; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+    .field { flex: 1 1 160px; }
+    label.small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+    button {
+      border: 1px solid var(--border); border-radius: 6px; padding: 8px 14px; font-weight: 600;
+      cursor: pointer; font-size: 13px; background: #212a33; color: var(--text);
+    }
+    button.primary { background: #238636; border-color: #2ea043; color: #fff; }
+    button.danger { background: #da3633; border-color: #f85149; color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+    .item { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    pre {
+      margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px;
+      background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 10px;
+      max-height: 200px; overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      Robonix 多机协同与具身导航总控台
+      <span id="atlasBadge" class="badge">连接中...</span>
+      <span id="peerBadge" class="badge">Peer 未知</span>
+    </div>
+    <div class="row" style="margin-top:0">
+      <a href="http://127.0.0.1:8090" target="_blank" rel="noopener" style="color:var(--info);text-decoration:none;font-size:13px;">打开 Thor 相机/扫描台 (:8090) ↗</a>
+      <button class="danger" onclick="sendCancel()">急停当前 Skill / 取消计划</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>
+        机器人 A · Thor 具身导航 (embodied_nav)
+        <span id="navStateBadge" class="badge">-</span>
+      </h2>
+      <div class="kv">
+        <div class="k">Run ID</div><div id="navRunId" class="v">-</div>
+        <div class="k">Task ID</div><div id="navTaskId" class="v">-</div>
+        <div class="k">LightNav 阶段</div><div id="thorPhase" class="v">-</div>
+        <div class="k">实车就绪</div><div id="thorReady" class="v">-</div>
+        <div class="k">实时位姿</div><div id="navPose" class="v">-</div>
+        <div class="k">里程 / 速度</div><div id="navMotion" class="v">-</div>
+        <div class="k">前向障距</div><div id="navObs" class="v">-</div>
+        <div class="k">状态详情</div><div id="navDetail" class="v">-</div>
+      </div>
+      <div class="row">
+        <button onclick="sendDriver('embodied_nav', 'ACTIVATE')">激活 Skill (CMD_ACTIVATE)</button>
+        <button onclick="sendDriver('embodied_nav', 'DEACTIVATE')">待命 Skill (DEACTIVATE)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        调度下发与实时控制
+        <span id="rtdlBadge" class="badge">空闲</span>
+      </h2>
+      <label class="small" for="instrInput">自然语言导航指令</label>
+      <textarea id="instrInput">走到正前方的四组机械臂工作台前，在距离机械臂约一米的空地上停下</textarea>
+      <div class="row">
+        <div class="field">
+          <label class="small" for="modeSelect">执行模式</label>
+          <select id="modeSelect">
+            <option value="mock">Mock 安全演练（不动底盘）</option>
+            <option value="live">Live 实车执行（需 8090 READY）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="small" for="dispatchSelect">编排通道</label>
+          <select id="dispatchSelect">
+            <option value="mcp">Direct Async MCP（直连 Skill）</option>
+            <option value="rtdl">Executor RTDL Plan（经由执行器）</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label class="small" for="taskIdInput">Task ID（留空自动生成）</label>
+          <input id="taskIdInput" placeholder="例如 web-nav-001" />
+        </div>
+        <div class="field">
+          <label class="small" for="timeoutInput">超时秒数</label>
+          <input id="timeoutInput" type="number" value="180" />
+        </div>
+        <div class="field">
+          <label class="small" for="peerSelect">到点跨机通知</label>
+          <select id="peerSelect">
+            <option value="yes">到点后通知本机 peer_receiver</option>
+            <option value="no">不通知对端（仅执行导航）</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label class="small" for="armActionSelect">到点后任务 2（PiPER 从臂）</label>
+          <select id="armActionSelect">
+            <option value="lift">到达后自动抬起从臂一段</option>
+            <option value="none">仅导航（不触发机械臂）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="small" for="armCanInput">从臂 CAN 口（Mock 可留空）</label>
+          <input id="armCanInput" placeholder="如 can1 或 serial:0020..." />
+        </div>
+        <div class="field">
+          <label class="small" for="armDeltaInput">抬起增量 (度, -35~35)</label>
+          <input id="armDeltaInput" type="number" value="12" min="-35" max="35" />
+        </div>
+        <div class="field">
+          <label class="small" for="armJointSelect">关节 &amp; 速度比</label>
+          <select id="armJointSelect">
+            <option value="2">J2 大臂 (+12° · 15%)</option>
+            <option value="3">J3 小臂 (+12° · 15%)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label class="small" for="webhookUrlInput">可选：完成推送 Webhook URL (Windows/Station B)</label>
+          <input id="webhookUrlInput" placeholder="例如 http://100.x.x.x:8100/api/handoff" />
+        </div>
+        <div class="field">
+          <label class="small" for="partnerAtlasInput">可选：对端 Robonix Atlas（跨 Robonix 通知）</label>
+          <input id="partnerAtlasInput" placeholder="例如 100.x.x.x:50051" />
+        </div>
+      </div>
+      <div class="row">
+        <button class="primary" onclick="sendNavigate()">下发任务（含联动流程）</button>
+        <button onclick="sendArmLift()">仅单独测试从臂抬起</button>
+        <button class="danger" onclick="sendCancel()">立即停止所有 Skill (cancel)</button>
+      </div>
+      <div id="actionMsg" class="mono" style="margin-top:10px;color:var(--muted);font-size:12px;">等待操作...</div>
+    </div>
+
+    <div class="card">
+      <h2>
+        任务 2 · PiPER 从臂状态 (piper_arm)
+        <span id="armStateBadge" class="badge">-</span>
+      </h2>
+      <div class="kv">
+        <div class="k">Run ID</div><div id="armRunId" class="v">-</div>
+        <div class="k">CAN 总线</div><div id="armCan" class="v">-</div>
+        <div class="k">当前关节角</div><div id="armJoints" class="v">-</div>
+        <div class="k">目标关节角</div><div id="armTarget" class="v">-</div>
+        <div class="k">状态详情</div><div id="armDetail" class="v">-</div>
+      </div>
+      <div class="row">
+        <button onclick="sendDriver('piper_arm', 'ACTIVATE')">激活从臂 Skill</button>
+        <button onclick="sendDriver('piper_arm', 'DEACTIVATE')">待命从臂 Skill</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        多机节点拓扑与 Atlas 注册状态
+        <span id="providerCount" class="badge">0</span>
+      </h2>
+      <div id="providerList" class="list"></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>
+        对端接收历史 · Laptop (peer_receiver)
+        <span id="arrivalCount" class="badge">0</span>
+      </h2>
+      <div id="arrivalList" class="list"></div>
+    </div>
+    <div class="card">
+      <h2>
+        对外任务完成通知接口 (Station B 订阅 SSE)
+        <span id="completionCount" class="badge">0</span>
+      </h2>
+      <div class="mono" style="margin-bottom:8px;color:var(--muted)">
+        SSE: GET /api/completions/stream &nbsp;|&nbsp; 轮询: GET /api/completions
+      </div>
+      <div id="completionList" class="list"></div>
+    </div>
+    <div class="card">
+      <h2>Executor RTDL 调度事件 &amp; 本机 Peer 日志</h2>
+      <pre id="eventLog">暂无事件</pre>
+    </div>
+  </div>
+
+  <script>
+    function setBadge(el, text, cls) {
+      el.textContent = text;
+      el.className = "badge " + (cls || "");
+    }
+
+    function stateClass(s) {
+      if (["SUCCEEDED", "ACTIVE", "READY"].includes(s)) return "ok";
+      if (["RUNNING", "INACTIVE", "REGISTERED", "IDLE"].includes(s)) return "info";
+      if (["CANCELED", "WAITING_INPUTS", "NEEDS_SCAN"].includes(s)) return "warn";
+      if (["FAILED", "ERROR", "BLOCKED", "TIMEOUT"].includes(s)) return "err";
+      return "";
+    }
+
+    async function refresh() {
+      try {
+        const resp = await fetch("/api/overview");
+        const data = await resp.json();
+
+        const atlasBadge = document.getElementById("atlasBadge");
+        if (data.atlas_ok) {
+          setBadge(atlasBadge, `Atlas 在线 (${data.atlas_endpoint})`, "ok");
+        } else {
+          setBadge(atlasBadge, `Atlas 断开: ${data.atlas_error}`, "err");
+        }
+
+        const peerBadge = document.getElementById("peerBadge");
+        if (data.peer_managed) {
+          setBadge(peerBadge, data.peer_process_alive ? `本机 Peer 运行中 (${data.advertise_host})` : "本机 Peer 未运行", data.peer_process_alive ? "ok" : "err");
+        } else {
+          setBadge(peerBadge, `外部 Peer 模式 (${data.advertise_host})`, "info");
+        }
+
+        const st = data.nav_status || {};
+        const thor = data.thor_console || {};
+        setBadge(document.getElementById("navStateBadge"), st.state || (data.nav_error ? "ERR" : "OFFLINE"), stateClass(st.state));
+        document.getElementById("navRunId").textContent = st.run_id || "-";
+        document.getElementById("navTaskId").textContent = st.task_id || "-";
+        document.getElementById("thorPhase").textContent = thor.console_reachable === false ? `控制台未连接 (${thor.error || "offline"})` : `${thor.phase || "-"} (allow_motion=${thor.allow_motion})`;
+        const tr = thor.task_readiness || {};
+        document.getElementById("thorReady").textContent = thor.console_reachable ? `${tr.ready ? "READY" : "WAIT"} · ${tr.reason || ""}` : "-";
+        document.getElementById("navPose").textContent = `x=${(st.pose_x || 0).toFixed(3)}, y=${(st.pose_y || 0).toFixed(3)}, yaw=${(st.pose_yaw || 0).toFixed(3)}`;
+        document.getElementById("navMotion").textContent = `${(st.travel_m || 0).toFixed(2)} m · ${(st.speed_mps || 0).toFixed(2)} m/s · ${(st.elapsed_s || 0).toFixed(1)} s`;
+        document.getElementById("navObs").textContent = (st.front_obstacle_x_m ?? -1) >= 0 ? `${st.front_obstacle_x_m.toFixed(2)} m` : "-";
+        document.getElementById("navDetail").textContent = st.detail || data.nav_error || "-";
+
+        const ast = data.arm_status || {};
+        setBadge(document.getElementById("armStateBadge"), ast.state || (data.arm_error ? "ERR" : "OFFLINE"), stateClass(ast.state));
+        document.getElementById("armRunId").textContent = ast.run_id || "-";
+        document.getElementById("armCan").textContent = ast.can_interface || "-";
+        document.getElementById("armJoints").textContent = ast.current_joints_deg_json || "[]";
+        document.getElementById("armTarget").textContent = ast.target_joints_deg_json || "[]";
+        document.getElementById("armDetail").textContent = ast.detail || data.arm_error || "-";
+
+        const rtdl = data.rtdl || {};
+        setBadge(document.getElementById("rtdlBadge"), rtdl.active ? `RTDL 运行中: ${rtdl.plan_id}` : `RTDL 空闲 (活动计划 ${data.executor_plans?.count || 0})`, rtdl.active ? "info" : "");
+
+        const pList = document.getElementById("providerList");
+        document.getElementById("providerCount").textContent = data.providers.length;
+        pList.innerHTML = data.providers.map(p => {
+          const caps = p.capabilities.map(c => `<div>• ${c.contract_id} <span style="color:var(--muted)">(${c.transport})</span></div>`).join("");
+          return `<div class="item"><div style="display:flex;justify-content:space-between;"><b>${p.id}</b><span class="badge ${stateClass(p.state)}">${p.state}</span></div><div class="mono" style="margin-top:4px">${caps}</div></div>`;
+        }).join("") || '<div class="item">Atlas 中暂无注册节点</div>';
+
+        const aList = document.getElementById("arrivalList");
+        document.getElementById("arrivalCount").textContent = data.arrivals.length;
+        aList.innerHTML = data.arrivals.map(ev => {
+          const mode = ev.mock_mode ? "MOCK" : "LIVE";
+          return `<div class="item"><div><b>${ev.ack_id}</b> · <span class="badge ${ev.mock_mode ? "info" : "ok"}">${mode}</span> · task=${ev.task_id}</div><div style="color:var(--muted);margin-top:3px">来源=${ev.source_robot_id} | 位姿=(${ev.pose.x.toFixed(2)}, ${ev.pose.y.toFixed(2)}, yaw=${ev.pose.yaw.toFixed(2)})</div><div style="margin-top:3px">${ev.instruction}</div></div>`;
+        }).join("") || '<div class="item">暂无跨机到达记录</div>';
+
+        const logLines = [
+          ...(rtdl.events || []).map(x => `[RTDL] ${x}`),
+          ...(data.peer_logs || []).slice(-10).map(x => `[PEER] ${x}`),
+        ];
+        document.getElementById("eventLog").textContent = logLines.join("\n") || "暂无事件";
+
+        const comps = data.completions || [];
+        document.getElementById("completionCount").textContent = `seq ${data.completions_latest_seq || 0}`;
+        document.getElementById("completionList").innerHTML = comps.map(ev => {
+          const arm = ev.arm || {};
+          const nav = ev.nav || {};
+          return `<div class="item"><div><b>#${ev.seq} ${ev.task_id}</b> · <span class="badge ${stateClass(ev.status)}">${ev.status}</span></div><div style="color:var(--muted);margin-top:3px">nav=${(nav.travel_m || 0).toFixed(2)}m | arm=${arm.can_interface || "-"} J${arm.joint_index || 0} (${arm.lift_delta_deg || 0}°)</div><div style="margin-top:3px">${ev.message || ""}</div></div>`;
+        }).join("") || '<div class="item">尚无已完成的两段联动广播事件</div>';
+      } catch (e) {
+        setBadge(document.getElementById("atlasBadge"), "Web 后端异常", "err");
+      }
+    }
+
+    async function sendNavigate() {
+      const msgEl = document.getElementById("actionMsg");
+      msgEl.textContent = "正在下发...";
+      try {
+        const resp = await fetch("/api/navigate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            instruction: document.getElementById("instrInput").value,
+            task_id: document.getElementById("taskIdInput").value,
+            mock_mode: document.getElementById("modeSelect").value === "mock",
+            dispatch_mode: document.getElementById("dispatchSelect").value,
+            peer_enabled: document.getElementById("peerSelect").value === "yes",
+            timeout_s: Number(document.getElementById("timeoutInput").value || 180),
+            with_arm_lift: document.getElementById("armActionSelect").value === "lift",
+            arm_can: document.getElementById("armCanInput").value,
+            arm_delta_deg: Number(document.getElementById("armDeltaInput").value || 12),
+            arm_joint: Number(document.getElementById("armJointSelect").value || 2),
+            webhook_url: document.getElementById("webhookUrlInput").value,
+            partner_atlas: document.getElementById("partnerAtlasInput").value,
+          }),
+        });
+        const data = await resp.json();
+        msgEl.textContent = JSON.stringify(data);
+        refresh();
+      } catch (e) {
+        msgEl.textContent = `下发失败: ${e}`;
+      }
+    }
+
+    async function sendArmLift() {
+      const msgEl = document.getElementById("actionMsg");
+      msgEl.textContent = "正在下发从臂抬起测试...";
+      try {
+        const resp = await fetch("/api/arm-lift", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            can_interface: document.getElementById("armCanInput").value,
+            lift_delta_deg: Number(document.getElementById("armDeltaInput").value || 12),
+            joint_index: Number(document.getElementById("armJointSelect").value || 2),
+            mock_mode: document.getElementById("modeSelect").value === "mock",
+          }),
+        });
+        msgEl.textContent = JSON.stringify(await resp.json());
+        refresh();
+      } catch (e) {
+        msgEl.textContent = `从臂测试失败: ${e}`;
+      }
+    }
+
+    async function sendCancel() {
+      const msgEl = document.getElementById("actionMsg");
+      msgEl.textContent = "正在发送停止指令...";
+      try {
+        const resp = await fetch("/api/cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const data = await resp.json();
+        msgEl.textContent = JSON.stringify(data);
+        refresh();
+      } catch (e) {
+        msgEl.textContent = `停止失败: ${e}`;
+      }
+    }
+
+    async function sendDriver(providerId, action) {
+      const msgEl = document.getElementById("actionMsg");
+      try {
+        const resp = await fetch("/api/driver", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider_id: providerId, action }),
+        });
+        msgEl.textContent = JSON.stringify(await resp.json());
+        refresh();
+      } catch (e) {
+        msgEl.textContent = `生命周期控制失败: ${e}`;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 700);
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+string task_id
+string prompt
+int32 steps
+bool mock_mode
+float64 timeout_s
+---
+bool accepted
+string run_id
+string task_id
+string state
+string detail

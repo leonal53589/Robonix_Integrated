@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/classic_nav/navigate/status"
+version = "1"
+kind = "skill"
+idl = "classic_nav/srv/GetMapGoalStatus.srv"
+description = "Read progress and terminal result by run ID."
+
+[mode]
+type = "rpc"

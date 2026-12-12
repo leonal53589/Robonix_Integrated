@@ -1,0 +1,13 @@
+string run_id # Target arm lift run_id; empty targets the active or most recent run.
+---
+bool known # True if the referenced run exists.
+string run_id # Resolved run identifier.
+string task_id # Caller task identifier bound to this run.
+string state # Executor-compatible uppercase state: PENDING, RUNNING, SUCCEEDED, FAILED, CANCELED, or TIMEOUT.
+string can_interface # Resolved CAN interface used (or mock://can1 in mock mode).
+int64 joint_index # Target 1-based joint index.
+float64 lift_delta_deg # Requested relative joint delta in degrees.
+string current_joints_deg_json # JSON array of latest 6 joint angles in degrees.
+string target_joints_deg_json # JSON array of target 6 joint angles in degrees.
+float64 elapsed_s # Elapsed duration in seconds.
+string detail # Human-readable progress or terminal summary.

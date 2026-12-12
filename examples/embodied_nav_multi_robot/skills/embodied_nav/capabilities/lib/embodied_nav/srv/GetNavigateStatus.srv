@@ -1,0 +1,19 @@
+string run_id # Target navigation run_id; empty targets the active or most recent run.
+---
+bool known # True if the referenced run exists.
+string run_id # Resolved run identifier.
+string task_id # Caller task identifier bound to this run.
+string state # Executor-compatible uppercase state: PENDING, RUNNING, SUCCEEDED, FAILED, CANCELED, or TIMEOUT.
+string stop_reason # Terminal stop_reason from LightNav or cancellation reason.
+float64 travel_m # Total travelled distance in meters.
+float64 pose_x # Latest odom X coordinate in meters.
+float64 pose_y # Latest odom Y coordinate in meters.
+float64 pose_yaw # Latest odom yaw angle in radians.
+float64 speed_mps # Latest measured linear feedback speed in m/s.
+float64 front_obstacle_x_m # Latest front obstacle distance in meters (-1 if unavailable).
+float64 elapsed_s # Elapsed duration in seconds.
+bool peer_notified # True when optional peer handoff succeeded after arrival.
+string peer_endpoint # Resolved MCP endpoint URL of the notified peer provider.
+string peer_ack_json # Raw JSON acknowledgement returned by the peer provider.
+string thor_status_json # Compact JSON snapshot of Thor /api/status telemetry and result.
+string detail # Human-readable progress or terminal summary.
