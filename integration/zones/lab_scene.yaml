@@ -1,0 +1,52 @@
+map:
+  nav_map_dir: modules/project_slam/maps/vgicp_20261213
+  odin_map_dir: modules/project_slam/maps/odin_20261213_113547_KBtox5
+  resolution_m: 0.05
+  origin_xy: [-10.5500, -6.9500]
+
+station_a:
+  frame_id: map
+  dock_backoff_m: 0.12
+  pre_dock_pose:
+    x: 2.6139
+    y: 3.0406
+    yaw: 2.3142
+    yaw_deg: 132.60
+  pose:
+    x: 2.5327
+    y: 3.1290
+    yaw: 2.3142
+    yaw_deg: 132.60
+    qz: 0.915628
+    qw: 0.402026
+  reference_npz: modules/project_slam/local_experiments/stations/station_a.npz
+  thor_reference_npz: /home/iml1/nav/RANGER_DELTA_Odin1_Nav/local_experiments/stations/station_a.npz
+  verification:
+    vgicp_overlap_8cm: 0.889
+    inlier_ratio: 0.960
+    closest_cloud_r_m: 0.369
+    front_right_table_z_m: [0.577, 0.858]
+    global_costmap_center_cost: 86
+    local_costmap_center_cost: 77
+    precision_profile:
+      grid_tolerance_m: 0.035
+      xy_goal_tolerance_m: 0.022
+      yaw_goal_tolerance_rad: 0.05
+      terminal_settle_hold_s: 0.55
+      max_approach_linear_speed_mps: 0.08
+
+guest_table_zone:
+  frame_id: map
+  table_geometry:
+    center_xy: [5.18, -1.21]
+    bbox_xmin_xmax_ymin_ymax: [3.97, 6.58, -2.45, -0.03]
+    size_lw_m: [2.81, 1.35]
+    major_axis_deg: 139.7
+  approach_pose_g:
+    frame_id: map
+    x: 3.4500
+    y: 0.1500
+    yaw: -0.2600
+    yaw_deg: -14.90
+    qz: -0.129632
+    qw: 0.991562
