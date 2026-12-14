@@ -1,0 +1,52 @@
+robot_id: station_b_dual_piper
+display_name: "Candy Station B (Linux Partner B Dual-PiPER OpenPI/APXinf)"
+role: production_station
+
+allow_motion: false
+allow_execute: "${PIPER_VLA_ALLOW_EXECUTE:-false}"
+
+# 产线固定双臂角色：只加载通讯与 VLA 插件，严禁加载任何底盘/导航驱动
+plugins:
+  - system
+  - peer_comm
+  - vla
+
+skill_config:
+  vla:
+    adapter: partner_b_linux_apxinf
+    policy_mode: "${PIPER_VLA_POLICY_MODE:-openpi}"
+    policy_host: "${PIPER_VLA_HOST:-127.0.0.1}"
+    policy_port: "${PIPER_VLA_PORT:-8000}"
+    backend: "${PIPER_VLA_BACKEND:-sdk}"
+    camera_backend: "${PIPER_VLA_CAMERA_BACKEND:-realsense}"
+    left_can: "${PIPER_VLA_LEFT_CAN:-}"
+    right_can: "${PIPER_VLA_RIGHT_CAN:-}"
+    desktop_config_path: "${PIPER_VLA_DESKTOP_CONFIG:-}"
+    gripper_unit: meter
+    hz: 30.0
+    allow_execute: "${PIPER_VLA_ALLOW_EXECUTE:-false}"
+    default_execute: false
+  peer_comm:
+    log_path: .artifacts/robot/station_b_dual_piper/peer_events.jsonl
+
+# 可选：若本地设置了 VLM_BASE_URL，则渲染进 robonix_manifest.yaml 的 system.pilot 段
+pilot:
+  listen: 127.0.0.1:50071
+  log: info
+  vlm:
+    upstream: "${VLM_BASE_URL:-}"
+    api_key: "${VLM_API_KEY:-}"
+    model: "${VLM_MODEL:-}"
+    api_format: openai
+
+managed_services:
+  apxinf_policy_server:
+    description: "Partner B APXinf/OpenPI WebSocket server (port 8000)"
+    cwd: modules/SongLing_Arm/vla
+    argv: [python3, scripts/serve_policy_apxinf.py]
+    endpoint: ws://127.0.0.1:8000
+    auto_start: false
+
+peers:
+  - mobile_thor_candy
+  - station_a_windows

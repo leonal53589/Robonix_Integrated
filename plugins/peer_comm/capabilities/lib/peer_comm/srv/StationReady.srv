@@ -1,0 +1,12 @@
+# robonix/skill/peer_comm/station_ready — 查询目标站点是否已完成指定事件（如糖果盘产出完成 / 车体到达工位A）
+string source_robot_id
+string event_type
+int64 after_seq
+string required_status
+---
+bool ready
+int64 latest_seq
+string task_id
+string status
+string event_json
+string detail

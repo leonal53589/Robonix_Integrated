@@ -1,8 +1,8 @@
-description: Robonix 总控、多机回执、SSE 与 Windows 工位
+description: Robonix 总控（Atlas/Soma/Executor）、多机通讯与日志汇聚
 files:
   - system/atlas/Cargo.toml
   - system/executor/Cargo.toml
+  - plugins/peer_comm/package_manifest.yaml
   - examples/embodied_nav_multi_robot/scripts/workflow_events.py
   - examples/embodied_nav_multi_robot/web/server.py
-  - examples/embodied_nav_multi_robot/partner_windows/subscribe_and_run.py
-host_skills: [peer_receiver]
+host_skills: [peer_comm]

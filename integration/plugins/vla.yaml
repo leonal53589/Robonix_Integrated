@@ -1,14 +1,26 @@
-description: SongLing OpenPI 双臂推理客户端与训练
+description: 统一双臂 PiPER VLA 操作插件（Mock / Partner B Linux OpenPI / Partner A Windows ACT）
 requires: [system]
 exclusive: [arm]
 modules: [SongLing_Arm]
 files:
+  - plugins/vla/package_manifest.yaml
+  - plugins/vla/vla_skill/driver.py
+  - plugins/vla/vla_skill/runner.py
   - integration/vla_mock.yaml
   - modules/SongLing_Arm/vla/scripts/train_piper.py
   - modules/SongLing_Arm/data-collecting/configs/dual_piperx.yaml
   - modules/SongLing_Arm/data-collecting/piperx_toolkit/deploy/openpi_remote.py
+  - modules/SongLing_Arm/act/live_inference_windows.py
 thor_skills: [vla]
 external:
   cwd: modules/SongLing_Arm/data-collecting
   argv: [python3, scripts/deploy_openpi_bimanual.py, --config, ../../../integration/vla_mock.yaml, --backend, mock, --camera-backend, mock, --observation-format, piperx, --chunk-size, '50', --max-steps, '1']
-skill_config: {vla: {port: 8000}}
+skill_config:
+  vla:
+    adapter: mock
+    policy_mode: mock
+    backend: mock
+    camera_backend: mock
+    policy_host: 127.0.0.1
+    policy_port: 8000
+    allow_execute: false

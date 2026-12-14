@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/peer_comm/notify"
+version = "1"
+kind = "skill"
+idl = "peer_comm/srv/PeerNotify.srv"
+description = "Receive a bidirectional peer event notification (arrival, station completion, handoff) and return an acknowledgement."
+
+[mode]
+type = "rpc"

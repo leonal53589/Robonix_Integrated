@@ -1,7 +1,7 @@
 # 双臂移动机器人“产线取糖果盘 -> 待客桌寻人递送”系统化流程与混合导航设计文档
 
 > **文档定位**：[`Robonix_Integrated`](../README.md) 仓库后续所有导航标定、混合导航整合、多机协同与 VLA 递送开发的**主蓝图与执行基准文档**。  
-> **当前版本**：v0.1（规划定稿，下一里程碑：现场重新采图与双目标区域标定）
+> **当前版本**：v0.2（2026-12-14 更新：工位 A 两段靠台与「A 出站直退转向 → 免绕行 G 直接具身直达人前 0.5 m」已实车验收；下一阶段重点为统一系统主体插件化架构，详见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](PLUGIN_ARCHITECTURE_PLAN_ZH.md)）
 
 ---
 
@@ -118,26 +118,31 @@
 ### 5.3 待客桌区域先验与具身提示词耦合
 - 当机器人到达预设点 `G` 时，将已标定的区域方向与客人特征模板化注入 `embodied_nav` 指令（例如：`"面向正前方的待客桌区域，保持与桌面安全距离，走到坐在桌旁面向我的客人正前方约 0.8 米处停下"`），并结合局部代价图中的 `table_bbox` 约束与停障保护，防止走到桌子另一侧或贴脸过近。
 
-### 5.4 `vla` Skill 从当前 `mock` 演进为“取盘 / 放盘”双任务真机执行
-- 当前 [`skills/vla`](../examples/embodied_nav_multi_robot/skills/vla/) 处于 `mock` / 合成 14 维零状态回环验证状态，正式上线需完成：
-  1. 在 [`integration/plugins/vla.yaml`](plugins/vla.yaml) 对接真实的头部/腕部 RealSense RGB-D 相机与双臂 PiPER CAN 读取/关节控制；
-  2. 为“产线 A 取糖果盘（`pick_candy_tray`）”与“待客桌放糖果盘（`place_candy_tray`）”分别验证对应 OpenPI prompt / checkpoint，并加入抓放结束后的安全收臂位姿校验。
+### 5.4 `vla` Skill 从当前 `mock` 收敛为“统一系统插件 + 双后端（Partner A / Partner B）”
+- 当前仓库内并存三套臂/VLA 入口：主仓库 `examples/.../skills/vla`（`mock` 合成观测）、`SongLing_Arm@main`（Partner A Windows CAN + ACT）与 `SongLing_Arm@feat/linux-collect-vla-opt`（Partner B 已跑通全量训练的 `APXinf-robo` + 自带 `third_party/robonix` 子模块与 `piper_vla` skill）。
+- **最优统一改造方案**（完整计划见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](PLUGIN_ARCHITECTURE_PLAN_ZH.md)）：
+  1. **系统主体归位**：去掉 `SongLing_Arm` 内部嵌套的 `third_party/robonix` 子模块，由顶层 `Robonix_Integrated` 统一作为系统核心（参考 [`26-Auto-aim_leg`](/home/leona/WorkingSpace/other/Auto_Aim/26-Auto-aim_leg/README.md) 的 `Core + app_plugin + 顶层配置装配` 模式）；
+  2. **合并 `SongLing_Arm` 双分支**：无损保留 Partner B 的 Linux SocketCAN 采集 + `APXinf-robo` 推理链，与 Partner A 的 `act/`、`windows_can.py`；
+  3. **统一 `robonix/skill/vla` 契约与顶层机器人配置（`configs/robots/*.yaml`）**：产线工位机仅注册 `[peer_comm, vla]`，移动双臂机器人注册 `[peer_comm, nav_base, classic_nav, embodied_nav, vla]`；Partner A 与 Partner B 通过配置切换各自后端插件，共用同一仓库与同一套 Robonix 启动调度命令。
 
 ### 5.5 双向多机握手扩展（Station B <-> Robot A）
 - 目前 [`workflow_events.py`](../examples/embodied_nav_multi_robot/scripts/workflow_events.py) 与 [`partner_windows/`](../examples/embodied_nav_multi_robot/partner_windows/) 已实现“Robot A 完成 -> 通知 Windows 伙伴端”。
-- 后续只需在总控 `web/server.py` 与 `supervisor` 中补齐反向入口（例如 `POST /api/station-b/ready` 或双向 SSE / MCP），即可完成“**Station B 产出完成 -> Robot A 开始取盘 -> 客人桌前放盘**”全闭环。
+- 后续只需在总控 `web/server.py` 与 `supervisor` 中补齐反向入口（例如 `POST /api/station-b/ready` 或双向 SSE / MCP），并在统一 `peer_comm` 插件中固化 Skill 级实时停止（`/cancel`）转发，即可完成“**Station B 产出完成 -> Robot A 开始取盘 -> 客人桌前放盘**”全闭环。
 
 ---
 
-## 6. 近期执行路线（从今天“重新采图”开始）
+## 6. 执行进度与近期统一架构路线
 
 ```text
-Step 1（马上开始）: Thor 实车重新采图（ODIN1 SLAM）-> 产出新一批 1.pcd & map.bin
-Step 2: 地面整平 + 生成 reference.pcd + 二维栅格 site_nav.pgm/yaml -> 停靠验证 VGICP 定位重合率
-Step 3: 在 RViz (map 系) 实测记录 Position A (x_A, y_A, yaw_A) 与待客桌区域 (bbox + pose G)
-Step 4: 单测 classic_nav 重复回 A 点误差 & 从 A 点到待客桌入口 G 点通行性
-Step 5: 打通同容器/同定位栈下的 “classic_nav -> embodied_nav 找人” 无重启衔接
-Step 6: 接入真实 VLA 取/放糖果盘 + Station B 完成握手，完成全流程实测
+✅ Step 1-2: Thor 实车建图 + 地面整平与 vgicp_20261213 (reference.pcd + site_nav) 完成
+✅ Step 3-4: 实车标定工位 A (station_a.npz, 误差 < 1.1 cm) 与待客桌区域 (lab_scene.yaml) 完成
+✅ Step 5:   打通「A 两段靠台 -> 直退 22 cm 原地转向朝向待客区 -> map_nav2 免扫圈直达人前 0.5 m」
+             （并验证 VGICP min_overlap_8cm=0.56 动态桌人旁不丢锁、目标刷新防抖全程零卡顿）
+▶ Step 6（下一里程碑 — 详见 PLUGIN_ARCHITECTURE_PLAN_ZH.md）:
+   6.1 合并 SongLing_Arm main(Partner A) 与 feat/linux-collect-vla-opt(Partner B)，剔除反向 robonix 嵌套
+   6.2 将 piper_vla / ACT 统一收敛至 Robonix_Integrated 插件层，拆分各自 adapter
+   6.3 新增 configs/robots/*.yaml 顶层角色装配（产线臂 A/B 仅配 VLA+通讯；移动车配导航+VLA+通讯）
+   6.4 全链路真机联调（产线发 CANDY_READY -> 移动车 A 取盘 -> 转向直达客人 -> 放盘）
 ```
 
 ---

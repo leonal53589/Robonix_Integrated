@@ -1,0 +1,37 @@
+robot_id: bench_mock
+display_name: "Zero-Hardware Bench Mock Profile (Laptop / CI Simulation)"
+role: bench_mock
+
+allow_motion: false
+allow_execute: false
+
+plugins:
+  - system
+  - peer_comm
+  - classic
+  - embodied
+  - vla
+
+skill_config:
+  classic_nav:
+    allow_nav2: false
+  embodied_nav:
+    console_url: http://127.0.0.1:8090
+    peer_contract_id: robonix/skill/peer_comm/notify
+    timeout_s: 30.0
+    mock_duration_s: 0.5
+  vla:
+    adapter: mock
+    policy_mode: mock
+    backend: mock
+    camera_backend: mock
+    policy_host: 127.0.0.1
+    policy_port: 8000
+    hz: 30.0
+    allow_execute: false
+    default_execute: false
+  peer_comm:
+    log_path: .artifacts/robot/bench_mock/peer_events.jsonl
+
+managed_services: {}
+peers: []

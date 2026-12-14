@@ -1,0 +1,25 @@
+manifestVersion: 1
+
+package:
+  name: robonix.skill.vla
+  version: 0.2.0
+  vendor: robonix
+  description: Unified dual-arm AgileX PiPER VLA skill supporting mock, Partner B Linux APXinf/OpenPI, and Partner A Windows ACT adapters.
+  tags: [skill, vla, manipulation, piper, robonix]
+  license: Apache-2.0
+
+build: bash scripts/build.sh
+start: bash scripts/start.sh
+
+stop: |
+  pkill -TERM -f "[v]la_skill.driver" 2>/dev/null || true
+
+capabilities:
+  - name: robonix/skill/vla/run
+    transport: mcp
+  - name: robonix/skill/vla/run/status
+    transport: mcp
+  - name: robonix/skill/vla/run/cancel
+    transport: mcp
+
+depends: []

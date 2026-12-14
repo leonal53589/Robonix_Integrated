@@ -1,0 +1,26 @@
+# Top-level Robonix system configuration (26-Auto-aim_leg declarative style)
+default_robot: bench_mock
+
+system:
+  atlas:
+    listen: 0.0.0.0:50051
+    log: info
+  soma:
+    listen: 0.0.0.0:50091
+    robot_yaml: examples/embodied_nav_multi_robot/deploy/thor/soma.yaml
+    log: info
+  executor:
+    listen: ${ROBONIX_EXECUTOR_LISTEN}
+    log: info
+
+safety:
+  allow_motion: false
+  allow_execute: false
+
+zones_file: integration/zones/lab_scene.yaml
+
+robots:
+  station_a_windows: configs/robots/station_a_windows.yaml
+  station_b_dual_piper: configs/robots/station_b_dual_piper.yaml
+  mobile_thor_candy: configs/robots/mobile_thor_candy.yaml
+  bench_mock: configs/robots/bench_mock.yaml

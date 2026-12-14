@@ -1,0 +1,9 @@
+[contract]
+id = "robonix/skill/peer_comm/station_ready"
+version = "1"
+kind = "skill"
+idl = "peer_comm/srv/StationReady.srv"
+description = "Query whether a peer station has published a matching readiness or completion event."
+
+[mode]
+type = "rpc"

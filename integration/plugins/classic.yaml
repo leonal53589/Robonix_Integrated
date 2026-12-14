@@ -1,6 +1,5 @@
-description: ODIN1 定位、Nav2 地图到点
-requires: [system]
-exclusive: [base]
+description: ODIN1 定位、Nav2 地图高精度到点（工位A停靠）
+requires: [system, nav_base]
 modules: [project_slam]
 files:
   - modules/project_slam/scripts/run_thor_navigation.sh

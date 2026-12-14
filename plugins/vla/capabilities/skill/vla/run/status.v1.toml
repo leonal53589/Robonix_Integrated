@@ -1,0 +1,10 @@
+[contract]
+id = "robonix/skill/vla/run/status"
+version = "1"
+kind = "skill"
+idl = "vla/srv/GetVlaStatus.srv"
+llm_callable = false
+description = "Query status for an asynchronous VLA execution run."
+
+[mode]
+type = "rpc"

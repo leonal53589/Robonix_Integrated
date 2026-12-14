@@ -1,0 +1,20 @@
+# robonix/skill/peer_comm/notify — 多机双向事件/到位/完成回执通知
+string source_robot_id
+string target_robot_id
+string task_id
+string event_type
+string status
+string instruction
+bool mock_mode
+float64 pose_x
+float64 pose_y
+float64 pose_yaw
+string payload_json
+---
+bool acknowledged
+string receiver_id
+string receiver_host
+string ack_id
+int64 received_at_ms
+int64 seq
+string message

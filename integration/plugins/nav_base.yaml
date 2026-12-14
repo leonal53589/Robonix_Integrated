@@ -1,0 +1,13 @@
+description: ODIN1 定位、Nav2 底盘与局部代价地图共享基础层
+requires: [system]
+exclusive: [can_chassis, odin1_lidar]
+modules: [project_slam]
+files:
+  - modules/project_slam/scripts/run_thor_navigation.sh
+  - modules/project_slam/src/odin_nav_sim/launch/real_navigation.launch.py
+  - modules/project_slam/src/odin_nav_sim/config/nav2_real.yaml
+  - modules/project_slam/dependencies.repos
+external:
+  cwd: modules/project_slam
+  env: {ENABLE_CONTROL: 'false', LAUNCH_RVIZ: 'false', THOR_DETACH: 'false'}
+  argv: [bash, scripts/run_thor_navigation.sh]

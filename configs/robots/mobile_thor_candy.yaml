@@ -1,0 +1,52 @@
+robot_id: mobile_thor_candy
+display_name: "Mobile Thor Candy Delivery Robot (Classic + Embodied + Dual-Arm VLA)"
+role: mobile_delivery
+
+allow_motion: false
+allow_execute: false
+
+# 移动机器人全功能组合：共享 nav_base（classic 与 embodied 无冲突并存）+ VLA + 双向通讯
+plugins:
+  - system
+  - peer_comm
+  - nav_base
+  - classic
+  - embodied
+  - vla
+
+skill_config:
+  classic_nav:
+    allow_nav2: false
+    zones_file: integration/zones/lab_scene.yaml
+  embodied_nav:
+    console_url: http://127.0.0.1:8090
+    peer_contract_id: robonix/skill/peer_comm/notify
+    timeout_s: 180.0
+    mock_duration_s: 1.5
+  vla:
+    adapter: partner_b_linux_apxinf
+    policy_mode: openpi
+    policy_host: 127.0.0.1
+    policy_port: 8000
+    backend: sdk
+    camera_backend: realsense
+    gripper_unit: meter
+    hz: 30.0
+    allow_execute: false
+    default_execute: false
+  peer_comm:
+    log_path: .artifacts/robot/mobile_thor_candy/peer_events.jsonl
+
+managed_services:
+  nav_base:
+    plugin: nav_base
+    description: "ODIN1 SLAM + Nav2 dock stack on Thor"
+    auto_start: false
+  lightnav_console:
+    description: "Embodied_Navigation Thor robotctl console API"
+    argv: [python3, modules/Embodied_Navigation/deploy/thor/robotctl.py, serve]
+    auto_start: false
+
+peers:
+  - station_a_windows
+  - station_b_dual_piper

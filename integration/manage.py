@@ -1,8 +1,10 @@
-"""Select local robot components and render deployment inputs without starting hardware."""
+"""Select local robot components or declarative robot configs and render deployment manifests."""
 import argparse
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -12,14 +14,41 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 APP = ROOT / "examples/embodied_nav_multi_robot"
 DEPLOY = APP / "deploy/thor"
+PLUGINS_DIR = ROOT / "plugins"
+CONFIGS_DIR = ROOT / "configs"
 
 
 def read(path):
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
 def discover():
     return {p.stem: read(p) for p in sorted((HERE / "plugins").glob("*.yaml"))}
+
+
+def discover_robot_configs():
+    robots_dir = CONFIGS_DIR / "robots"
+    if not robots_dir.is_dir():
+        return {}
+    return {p.stem: p for p in sorted(robots_dir.glob("*.yaml"))}
+
+
+def skill_package_dir(skill):
+    """Resolve top-level `plugins/<skill>` first, falling back to `APP/skills/<skill>`."""
+    top_pkg = PLUGINS_DIR / skill
+    if (top_pkg / "package_manifest.yaml").is_file():
+        return top_pkg
+    return APP / "skills" / skill
+
+
+def _deep_merge(base, overlay):
+    merged = deepcopy(base)
+    for key, value in (overlay or {}).items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
 
 
 def resolve(catalog, requested):
@@ -68,7 +97,7 @@ def check_module(name):
 
 
 def contracts(skill):
-    package = APP / "skills" / skill
+    package = skill_package_dir(skill)
     manifest = read(package / "package_manifest.yaml")
     ids = [c["name"] for c in manifest["capabilities"]]
     if not ids or len(ids) != len(set(ids)):
@@ -77,18 +106,26 @@ def contracts(skill):
         prefix = f"robonix/skill/{skill}/"
         if not cid.startswith(prefix):
             raise ValueError(cid)
-        path = package / "capabilities" / (cid[len(prefix):] + ".v1.toml")
-        if f'id = "{cid}"' not in path.read_text():
+        sub = cid[len(prefix):]
+        candidates = (
+            package / "capabilities" / f"{sub}.v1.toml",
+            package / "capabilities" / "skill" / skill / f"{sub}.v1.toml",
+        )
+        path = next((cand for cand in candidates if cand.is_file()), None)
+        if path is None:
+            raise ValueError(f"missing contract file for {cid} under {package / 'capabilities'}")
+        if f'id = "{cid}"' not in path.read_text(encoding="utf-8"):
             raise ValueError(f"contract mismatch: {path}")
     return ids
 
 
-def plan(catalog, requested):
+def plan(catalog, requested, skill_overrides=None, metadata=None):
     selected = resolve(catalog, requested)
     modules, host, thor, external = {}, {}, {}, {}
     configs = {}
     for name in selected:
-        configs.update(catalog[name].get("skill_config", {}))
+        for sk, sk_cfg in catalog[name].get("skill_config", {}).items():
+            configs[sk] = _deep_merge(configs.get(sk, {}), sk_cfg)
         item = catalog[name]
         for module in item.get("modules", []):
             if module not in modules:
@@ -106,48 +143,173 @@ def plan(catalog, requested):
             if not (ROOT / entry["cwd"] / entry["argv"][1]).is_file():
                 raise ValueError(f"invalid entry: {name}")
             external[name] = entry
-    return dict(selected=selected, modules=modules, host=host, thor=thor, configs=configs, external=external)
+
+    if skill_overrides:
+        for sk, sk_cfg in skill_overrides.items():
+            configs[sk] = _deep_merge(configs.get(sk, {}), sk_cfg)
+
+    skill_paths = {
+        skill: os.path.relpath(skill_package_dir(skill), ROOT)
+        for skill in dict.fromkeys([*thor.keys(), *host.keys()])
+    }
+    result = dict(
+        selected=selected,
+        modules=modules,
+        host=host,
+        thor=thor,
+        configs=configs,
+        skill_paths=skill_paths,
+        external=external,
+    )
+    if metadata:
+        result.update(metadata)
+    return result
+
+
+def resolve_robot_config_path(name_or_path):
+    raw = Path(name_or_path)
+    if raw.is_file():
+        return raw.resolve()
+    if (ROOT / raw).is_file():
+        return (ROOT / raw).resolve()
+    by_name = CONFIGS_DIR / "robots" / f"{name_or_path}.yaml"
+    if by_name.is_file():
+        return by_name.resolve()
+    sys_cfg_path = CONFIGS_DIR / "system.yaml"
+    if sys_cfg_path.is_file():
+        sys_cfg = read(sys_cfg_path) or {}
+        mapped = (sys_cfg.get("robots") or {}).get(name_or_path)
+        if mapped and (ROOT / mapped).is_file():
+            return (ROOT / mapped).resolve()
+    raise ValueError(f"unknown robot config: {name_or_path}")
+
+
+_ENV_PLACEHOLDER_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*))?\}$")
+
+
+def _resolve_env_value(value):
+    if isinstance(value, dict):
+        return {k: _resolve_env_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_env_value(v) for v in value]
+    if not isinstance(value, str):
+        return value
+    m = _ENV_PLACEHOLDER_RE.match(value.strip())
+    if not m:
+        return value
+    var_name, fallback = m.group(1), m.group(2)
+    env_val = os.environ.get(var_name)
+    resolved = env_val.strip() if env_val is not None and env_val.strip() != "" else (fallback or "")
+    low = resolved.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if resolved.isdigit():
+        return int(resolved)
+    return resolved
+
+
+def load_robot_config(name_or_path):
+    path = resolve_robot_config_path(name_or_path)
+    raw_cfg = read(path) or {}
+    cfg = _resolve_env_value(raw_cfg)
+    if not cfg.get("robot_id") or not cfg.get("plugins"):
+        raise ValueError(f"robot config missing required robot_id/plugins: {path}")
+    return cfg, path
+
+
+def plan_robot_config(name_or_path, catalog=None):
+    cfg, path = load_robot_config(name_or_path)
+    cat = catalog or discover()
+    skill_overrides = deepcopy(cfg.get("skill_config") or {})
+    # Enforce explicit top-level safety gates: false locks down execution even if omitted downstream.
+    if not bool(cfg.get("allow_execute", False)) and "vla" in skill_overrides:
+        skill_overrides["vla"].setdefault("allow_execute", False)
+        if skill_overrides["vla"].get("allow_execute") is True and cfg.get("allow_execute") is False:
+            skill_overrides["vla"]["allow_execute"] = False
+    if not bool(cfg.get("allow_motion", False)) and "classic_nav" in skill_overrides:
+        if skill_overrides["classic_nav"].get("allow_nav2") is True and cfg.get("allow_motion") is False:
+            skill_overrides["classic_nav"]["allow_nav2"] = False
+
+    pilot_cfg = deepcopy(cfg.get("pilot") or {})
+    vlm_upstream = str(((pilot_cfg.get("vlm") or {}).get("upstream")) or "").strip()
+    metadata = {
+        "robot_id": cfg["robot_id"],
+        "display_name": cfg.get("display_name", cfg["robot_id"]),
+        "role": cfg.get("role", "robot"),
+        "config_path": os.path.relpath(path, ROOT),
+        "allow_motion": bool(cfg.get("allow_motion", False)),
+        "allow_execute": bool(cfg.get("allow_execute", False)),
+        "managed_services": deepcopy(cfg.get("managed_services") or {}),
+        "peers": list(cfg.get("peers") or []),
+    }
+    if pilot_cfg and vlm_upstream:
+        metadata["pilot"] = pilot_cfg
+    return plan(cat, cfg["plugins"], skill_overrides=skill_overrides, metadata=metadata)
 
 
 def render(result, output):
+    output = Path(output)
     template = read(DEPLOY / "robonix_manifest.yaml")
+    if result.get("robot_id"):
+        template["name"] = result["robot_id"]
+    if result.get("pilot"):
+        template["system"]["pilot"] = deepcopy(result["pilot"])
     if os.getenv("ROBONIX_ADVERTISE_HOST") == "127.0.0.1":
         for service in ("atlas", "soma"):
             component = template["system"][service]
             component["listen"] = component["listen"].replace("0.0.0.0:", "127.0.0.1:")
     skills = {s["name"]: s for s in template["skill"]}
-    for name, config in result["configs"].items():
-        skills[name] = dict(name=name, path=f"../../skills/{name}", config=config)
+    for name in result["thor"]:
+        cfg = deepcopy(result["configs"].get(name, skills.get(name, {}).get("config", {})))
+        pkg_dir = skill_package_dir(name)
+        skills[name] = dict(name=name, path=str(pkg_dir), config=cfg)
     template["skill"] = [skills[name] for name in result["thor"]]
     output.mkdir(parents=True, exist_ok=True)
     for entry in template["skill"]:
-        entry["path"] = os.path.relpath(DEPLOY / entry["path"], output)
+        pkg_path = Path(entry["path"])
+        if not pkg_path.is_absolute():
+            pkg_path = DEPLOY / pkg_path
+        entry["path"] = os.path.relpath(pkg_path, output)
     soma = template["system"]["soma"]
     soma["robot_yaml"] = os.path.relpath(DEPLOY / soma["robot_yaml"], output)
-    (output / "robonix_manifest.yaml").write_text(yaml.safe_dump(template, sort_keys=False))
-    (output / "plan.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    (output / "robonix_manifest.yaml").write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
+    (output / "plan.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["list", "check", "plan", "render"])
     parser.add_argument("plugins", nargs="*")
+    parser.add_argument("-c", "--config", default="", help="Robot role name or path to configs/robots/*.yaml")
     args = parser.parse_args()
     catalog = discover()
     if args.action == "list":
         for name, item in catalog.items():
-            print(name, item["description"])
+            print("plugin:", name, "-", item["description"])
+        for name, path in discover_robot_configs().items():
+            cfg = read(path) or {}
+            print("robot: ", name, "-", cfg.get("display_name", path.name))
     elif args.action == "check":
         for name in catalog:
             result = plan(catalog, [name])
             dirty = [key for key, m in result["modules"].items() if m["dirty"]]
-            print(name, "OK", "modified: " + ", ".join(dirty) if dirty else "")
+            print("plugin", name, "OK", "modified: " + ", ".join(dirty) if dirty else "")
+        for name, path in discover_robot_configs().items():
+            result = plan_robot_config(path, catalog=catalog)
+            print("robot ", name, "OK", "skills=" + ",".join(result["thor"].keys()))
     else:
-        if not args.plugins:
-            parser.error("select at least one plugin")
-        result = plan(catalog, args.plugins)
+        if args.config:
+            result = plan_robot_config(args.config, catalog=catalog)
+            artifact_name = result["robot_id"]
+        else:
+            if not args.plugins:
+                parser.error("select at least one plugin or pass --config")
+            result = plan(catalog, args.plugins)
+            artifact_name = "+".join(result["selected"])
         if args.action == "render":
-            output = ROOT / ".artifacts" / "robot" / "+".join(result["selected"])
+            output = ROOT / ".artifacts" / "robot" / artifact_name
             render(result, output)
             print(output)
         else:

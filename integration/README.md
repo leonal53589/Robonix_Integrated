@@ -2,9 +2,24 @@
 
 在仓库根执行以下命令。Python 3.10+ 和 PyYAML 可完成目录检查和清单生成，无需连接 Thor。
 
+### 按角色顶层配置启动（推荐）
+
+顶层角色配置位于 `configs/robots/`（架构与插件规范详见 [plugins/README.md](../plugins/README.md)，设计背景见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](./PLUGIN_ARCHITECTURE_PLAN_ZH.md)）：
+- `station_a_windows`：工位 A Windows 双臂 ACT（仅 `vla` + `peer_comm`，零导航）
+- `station_b_dual_piper`：工位 B Linux 双臂 OpenPI/APXinf（仅 `vla` + `peer_comm`，零导航）
+- `mobile_thor_candy`：移动小车（`classic` + `embodied` 共享 `nav_base` 并存 + `vla` + `peer_comm`）
+- `bench_mock`：零硬件桌面联调
+
 ```bash
 python3 integration/manage.py list
 python3 integration/manage.py check
+python3 integration/manage.py render -c station_b_dual_piper
+ROBONIX_ADVERTISE_HOST=127.0.0.1 python3 integration/run.py up -c bench_mock --dry-run
+```
+
+### 按插件组合启动
+
+```bash
 python3 integration/manage.py plan embodied fixed
 python3 integration/manage.py render embodied fixed
 ```
@@ -15,15 +30,41 @@ python3 integration/manage.py render embodied fixed
 
 | 选择 | 归属与接口 | 实际运行位置 |
 |---|---|---|
-| system | Robonix 的 Atlas、Soma、Executor 和 examples/embodied_nav_multi_robot。peer_receiver 接收回执，supervisor 与 Web/SSE 提供多机编排，partner_windows 订阅完成事件 | Thor 部署系统，本机运行 Web 和回执，Windows 工位独立订阅 |
-| classic | 原生 classic_nav 通过 NavigateToPose 使用 modules/project_slam 的 ODIN1、定位和 Nav2 服务 | Thor 的 Ranger 工作空间，原脚本默认启用控制，集成入口强制关闭控制 |
-| embodied | 原生 embodied_nav Skill 通过 navigate、status、cancel 调用 8090 上的 LightNav 控制台。modules/Embodied_Navigation 提供模型桥接与局部 FollowPath，复用 project_slam 驱动 | Thor |
-| fixed | 原生 piper_arm Skill 的 lift、status、cancel。使用 modules/piper_sdk 的 0.7.0a1。Windows 固定臂由 partner_windows 执行 | Thor 或独立工位 |
-| vla | modules/SongLing_Arm 包含数据采集、π0.5 训练和 OpenPI WebSocket 客户端。原生 vla 返回 1 至 50 步双臂动作，当前仅用合成观测 | 策略服务器与客户端分进程 |
+| system | Robonix 的 Atlas、Soma、Executor 和 `plugins/peer_comm`（以及 `examples/embodied_nav_multi_robot` 既有 Web/SSE 服务） | Thor 或工位部署系统，多机双向事件与取消联动 |
+| nav_base | ODIN1 定位、Nav2 底盘与局部代价地图共享基础层（被 `classic` 与 `embodied` 共同依赖） | Thor |
+| classic | 原生 classic_nav 通过 NavigateToPose 使用 modules/project_slam 的 ODIN1、定位和 Nav2 服务（可与 `embodied` 共存） | Thor 的 Ranger 工作空间，默认关闭控制 |
+| embodied | 原生 embodied_nav Skill 通过 navigate、status、cancel 调用 8090 上的 LightNav 控制台，可与 `classic` 共享 `nav_base` | Thor |
+| fixed | 原生 piper_arm Skill 的 lift、status、cancel。使用 modules/piper_sdk 的 0.7.0a1 | Thor 或独立工位（与 `vla` 互斥底臂硬件） |
+| vla | 统一 VLA 插件 [plugins/vla](../plugins/vla)（`mock` / `partner_b_linux_apxinf` / `partner_a_win_act` 三适配器隔离接入 `modules/SongLing_Arm`） | 策略服务器与客户端分进程 |
 
-每个插件在 plugins/ 下放一个 YAML。文件名用于选择，requires 按依赖顺序加载，exclusive 标出同一台机器的资源。classic 与 embodied 竞争 base，fixed 与 vla 竞争 arm。不同机器分别制定计划。组合检查只覆盖本工具，无法拦截其他终端手动运行的程序。run.py 在同一用户的前台 console 和 classic 入口间加文件锁，原有现场门禁继续由车端负责。
+每个插件在 `integration/plugins/` 下放一个 YAML。文件名用于选择，`requires` 按依赖顺序加载，`exclusive` 标出同一台机器的硬件排他锁（如 `fixed` 与 `vla` 竞争 `arm`，`nav_base` 独占 `can_chassis`/`odin1_lidar`；`classic` 与 `embodied` 通过 `requires: [nav_base]` 共享底盘并存）。不同机器通过 `configs/robots/<role>.yaml` 分别渲染隔离清单。
 
-原生 Skill 仍使用 package_manifest.yaml、capabilities 下的 TOML 和 srv、scripts/build.sh 与 start.sh。新技能按 skills/技能名 存放，在插件 YAML 声明 thor_skills 和 skill_config。既有技能沿用原部署模板。host_skills 列出主机侧能力，由 Web 启动脚本托管。外部程序在 external 声明 cwd、env、argv，按插件名运行，不经过 shell 拼接。普通 Git 子模块只管理代码版本。网页仍使用原有的具身导航和固定动作流程，四项技能统一通过下列 CLI 或 MCP 调用。
+原生 Skill 仍使用 package_manifest.yaml、capabilities 下的 TOML 和 srv、scripts/build.sh 与 start.sh。新技能按 `plugins/<技能名>` 存放，在 `integration/plugins/` 注册 YAML 并由 `configs/robots/*.yaml` 选择启用。
+
+## 队友协作与插件开发规范
+
+### 1. 我只需要改哪里？
+
+| 任务类型 | 只改哪里（互不干扰） | 不要动什么 |
+|---|---|---|
+| **Partner A（工位 A / Windows ACT）** | [partner_a_win_act.py](../plugins/vla/vla_skill/adapters/partner_a_win_act.py)、[station_a_windows.yaml](../configs/robots/station_a_windows.yaml)、`modules/SongLing_Arm/act*` | `partner_b_*`、`mobile_thor_candy.yaml`、导航插件 |
+| **Partner B（工位 B / Linux OpenPI）** | [partner_b_linux_apxinf.py](../plugins/vla/vla_skill/adapters/partner_b_linux_apxinf.py)、[station_b_dual_piper.yaml](../configs/robots/station_b_dual_piper.yaml)、`modules/SongLing_Arm/vla/` | `partner_a_*`、`station_a_windows.yaml`、共享 `CaptureSession` 兼容签名 |
+| **移动小车 / 导航 / 调度** | `configs/robots/mobile_thor_candy.yaml`、`plugins/peer_comm/`、`classic`/`embodied` | 产线 A/B 工位独立策略逻辑 |
+| **新增全新 Skill 插件** | 1) 新建 `plugins/<skill>/`（含 `package_manifest.yaml` + `capabilities/` + `driver.py`）<br>2) 新建 `integration/plugins/<plugin>.yaml`<br>3) 加入目标 `configs/robots/<role>.yaml` 的 `plugins:` 列表 | 不修改 Robonix 内核，不在子模块内嵌 `third_party/robonix` |
+
+### 2. 三条硬约束
+
+1. **只改自己插件与自己角色配置**：训练/采集/驱动等底层代码若在 `modules/SongLing_Arm` 内修改，提交子模块后记得在主仓库同步 `git add modules/SongLing_Arm`，并避免破坏共享函数（如 `CaptureSession.__init__`）的既有参数兼容。
+2. **契约稳定**：`robonix/skill/vla/run*` 与 `robonix/skill/peer_comm/*` 的 `.srv` / `.toml` 属于跨机接口，新增字段或改名需所有人对齐后再改。
+3. **默认安全锁**：提交到仓库的 `configs/robots/*.yaml` 默认保持 `allow_execute: false` / `allow_motion: false`（支持通过 `${PIPER_VLA_ALLOW_EXECUTE:-false}` / `${ROBONIX_VLA_ALLOW_EXECUTE:-false}` 在现场环境按需开启）。
+
+### 3. 提交前自检（零硬件离线可跑）
+
+```bash
+python3 integration/manage.py check
+python3 integration/manage.py render -c <你的角色名>
+PYTHONNOUSERSITE=1 python3 -m unittest discover -s plugins/vla/tests -v
+```
 
 ## 四项技能统一复测
 

@@ -1,6 +1,5 @@
-description: LightNav 语言导航与局部路径执行
-requires: [system]
-exclusive: [base]
+description: LightNav 语言导航与局部路径执行（待客区寻人）
+requires: [system, nav_base]
 modules: [Embodied_Navigation, project_slam]
 files:
   - modules/Embodied_Navigation/deploy/thor/robotctl.py

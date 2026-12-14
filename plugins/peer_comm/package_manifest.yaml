@@ -1,0 +1,23 @@
+manifestVersion: 1
+
+package:
+  name: robonix.skill.peer_comm
+  version: 0.2.0
+  vendor: robonix
+  description: Bidirectional multi-robot communication plugin for Robonix (station notifications, readiness query, SSE/JSONL feed, and cancel propagation).
+  tags: [skill, multi-robot, peer_comm, handoff, robonix]
+  license: MulanPSL-2.0
+
+build: bash scripts/build.sh
+start: bash scripts/start.sh
+
+stop: |
+  pkill -TERM -f "[p]eer_comm.driver" 2>/dev/null || true
+
+capabilities:
+  - name: robonix/skill/peer_comm/notify
+    transport: mcp
+  - name: robonix/skill/peer_comm/station_ready
+    transport: mcp
+
+depends: []

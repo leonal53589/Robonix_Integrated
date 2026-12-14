@@ -1,0 +1,38 @@
+robot_id: station_a_windows
+display_name: "Candy Station A (Windows Partner A ACT Dual-Arm)"
+role: production_station
+
+allow_motion: false
+allow_execute: "${ROBONIX_VLA_ALLOW_EXECUTE:-false}"
+
+# 产线固定双臂角色：只加载通讯与 VLA 插件，严禁加载任何底盘/导航驱动
+plugins:
+  - system
+  - peer_comm
+  - vla
+
+skill_config:
+  vla:
+    adapter: partner_a_win_act
+    policy_mode: "${ROBONIX_VLA_POLICY_MODE:-act}"
+    policy_host: "${ROBONIX_VLA_HOST:-127.0.0.1}"
+    policy_port: "${ROBONIX_VLA_PORT:-8002}"
+    backend: "${ROBONIX_VLA_BACKEND:-windows_can}"
+    camera_backend: "${ROBONIX_VLA_CAMERA_BACKEND:-opencv}"
+    win_can_channels: ["0", "1"]
+    gripper_unit: meter
+    hz: 30.0
+    allow_execute: "${ROBONIX_VLA_ALLOW_EXECUTE:-false}"
+    default_execute: false
+  peer_comm:
+    log_path: .artifacts/robot/station_a_windows/peer_events.jsonl
+
+managed_services:
+  act_policy_server:
+    description: "Partner A Windows ACT WebSocket server (port 8002)"
+    endpoint: ws://127.0.0.1:8002
+    auto_start: false
+
+peers:
+  - mobile_thor_candy
+  - station_b_dual_piper

@@ -1,0 +1,7 @@
+description: 多机协同双向通信插件（Station A/B 到位/产出/取消联动）
+requires: [system]
+files:
+  - plugins/peer_comm/package_manifest.yaml
+  - plugins/peer_comm/peer_comm/driver.py
+  - plugins/peer_comm/peer_comm/events.py
+thor_skills: [peer_comm]

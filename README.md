@@ -1,4 +1,4 @@
-[机器人集成指南 · 导航、固定动作、VLA 与多机协同](integration/README.md)
+[插件化系统架构与开发规范](plugins/README.md) · [机器人集成指南 · 导航、固定动作、VLA 与多机协同](integration/README.md)
 
 <p align="center">
   <img src="images/robonix-logo.svg" alt="Robonix" width="420" />
