@@ -238,12 +238,12 @@ class VlaSkillConfig:
             raise ValueError(
                 f"exec_chunk_size({self.exec_chunk_size}) 不能大于 chunk_size({self.chunk_size})"
             )
-        if int(self.prefetch_lead_steps) < 0 or int(self.chunk_blend_steps) < 0:
-            raise ValueError("prefetch_lead_steps 与 chunk_blend_steps 不能为负数")
-        if self.async_prefetch and int(self.prefetch_lead_steps) < 1:
+        if int(self.prefetch_lead_steps) < 1:
             raise ValueError(
-                f"开启 async_prefetch 时 prefetch_lead_steps 必须 >= 1，当前为 {self.prefetch_lead_steps!r}"
+                f"prefetch_lead_steps 必须 >= 1，当前为 {self.prefetch_lead_steps!r}"
             )
+        if int(self.chunk_blend_steps) < 0:
+            raise ValueError("chunk_blend_steps 不能为负数")
         if self.adapter == "partner_b_linux_apxinf" and (
             self.backend == "windows_can" or self.policy_mode == "act"
         ):

@@ -846,6 +846,35 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
             VlaSkillConfig(interp_substeps=5, action_mode="absolute_eef")
         with self.assertRaises(ValueError):
             VlaSkillConfig(async_prefetch=True, prefetch_lead_steps=0)
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(async_prefetch=False, prefetch_lead_steps=0)
+
+        # 7. B1 终审回归: safe_stop() 阻塞期间收到 cancel()，终态必须为 CANCELED 而非 SUCCEEDED
+        stop_entered = threading.Event()
+        release_stop = threading.Event()
+
+        class _SlowStopEnv(_FakeEnv):
+            def enable_arms(self) -> None:
+                return
+
+            def safe_stop(self) -> bool:
+                stop_entered.set()
+                release_stop.wait(timeout=2.0)
+                return True
+
+        mgr_stop_cancel = VlaRunManager(
+            VlaSkillConfig(hz=200.0, allow_execute=True),
+            env_factory=lambda _c, _e: _SlowStopEnv(),
+            policy_factory=lambda _c, _p: _SlowPolicy(),
+        )
+        ok_sc, rid_sc, _ = mgr_stop_cancel.start_run("pick", max_steps=1, timeout_s=3.0, execute=True)
+        self.assertTrue(ok_sc)
+        self.assertTrue(stop_entered.wait(timeout=2.0))
+        c_ok_sc, _ = mgr_stop_cancel.cancel(rid_sc, reason="cancel during safe_stop")
+        self.assertTrue(c_ok_sc)
+        release_stop.set()
+        _, state_sc, detail_sc = _wait_terminal(mgr_stop_cancel, rid_sc)
+        self.assertEqual(state_sc, "CANCELED", detail_sc)
 
 
 if __name__ == "__main__":

@@ -184,6 +184,10 @@ def _fallback_execute_with_interpolation_ex(
         return "timeout"
     if pre_substep_guard is not None:
         pre_substep_guard()
+        if cancel_check_fn is not None and cancel_check_fn():
+            return "canceled"
+        if task_deadline is not None and time.monotonic() >= float(task_deadline):
+            return "timeout"
     env.step(action, action_mode=action_mode, return_observation=False)
     if cancel_check_fn is not None and cancel_check_fn():
         return "canceled"
@@ -355,6 +359,15 @@ class VlaRunManager:
     def _finish_and_release(self, record: RunRecord, state: str, detail: str) -> None:
         """在硬件安全停机与关闭完全结束后，原子发布终态并释放活动锁。"""
         with self._lock:
+            # 停机/清理期间若收到并接受了 cancel()，不得再发布 SUCCEEDED
+            if (
+                state == "SUCCEEDED"
+                and self._active_run_id == record.run_id
+                and self._cancel_event is not None
+                and self._cancel_event.is_set()
+            ):
+                state = "CANCELED"
+                detail = f"canceled during shutdown after {detail}"
             record.state = state
             record.detail = detail
             record.finished_at = time.monotonic()
