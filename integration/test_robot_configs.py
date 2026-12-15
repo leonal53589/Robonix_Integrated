@@ -138,7 +138,9 @@ class TestRobotConfigs(unittest.TestCase):
             result2 = manage.plan_robot_config(omitted_path)
             self.assertFalse(result2["configs"]["vla"]["allow_execute"])
 
-            # 非 pilot skill 配置中的明文 token/api_key 在 render() 落盘时亦须脱敏
+            # 非 pilot skill 配置中的明文 token/数字 password/环境变量 access_token 均不得明文落盘
+            from unittest import mock
+
             secret_cfg_path = Path(tmp) / "skill_secret.yaml"
             secret_cfg_path.write_text(
                 "\n".join(
@@ -150,19 +152,24 @@ class TestRobotConfigs(unittest.TestCase):
                         "skill_config:",
                         "  peer_comm:",
                         '    token: "plain-secret-token-xyz"',
+                        "    password: 987654321",
+                        '    access_token: "${MY_ACCESS_TOKEN:-}"',
                     ]
                 )
                 + "\n",
                 encoding="utf-8",
             )
-            res_secret = manage.plan_robot_config(secret_cfg_path)
-            out_dir = Path(tmp) / "rendered"
-            manage.render(res_secret, out_dir)
-            manifest_txt = (out_dir / "robonix_manifest.yaml").read_text(encoding="utf-8")
-            plan_txt = (out_dir / "plan.json").read_text(encoding="utf-8")
-            self.assertNotIn("plain-secret-token-xyz", manifest_txt)
-            self.assertNotIn("plain-secret-token-xyz", plan_txt)
-            self.assertIn("***REDACTED***", manifest_txt)
+            with mock.patch.dict(os.environ, {"MY_ACCESS_TOKEN": "tok-env-secret-999"}, clear=False):
+                res_secret = manage.plan_robot_config(secret_cfg_path)
+                out_dir = Path(tmp) / "rendered"
+                manage.render(res_secret, out_dir)
+                manifest_txt = (out_dir / "robonix_manifest.yaml").read_text(encoding="utf-8")
+                plan_txt = (out_dir / "plan.json").read_text(encoding="utf-8")
+                for leaked in ("plain-secret-token-xyz", "987654321", "tok-env-secret-999"):
+                    self.assertNotIn(leaked, manifest_txt)
+                    self.assertNotIn(leaked, plan_txt)
+                self.assertIn("***REDACTED***", manifest_txt)
+                self.assertIn("${MY_ACCESS_TOKEN}", manifest_txt)
 
 
 if __name__ == "__main__":

@@ -185,7 +185,14 @@ def resolve_robot_config_path(name_or_path):
 
 
 _ENV_PLACEHOLDER_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*))?\}$")
-_SECRET_KEYS = {"api_key", "token", "secret", "password"}
+_SECRET_KEY_TOKENS = ("api_key", "apikey", "token", "secret", "password", "passwd")
+
+
+def _is_secret_key(key_name):
+    low = str(key_name).strip().lower()
+    if low.endswith("_path") or low.endswith("_file"):
+        return False
+    return any(tok in low for tok in _SECRET_KEY_TOKENS)
 
 
 def _strict_bool(value, default=False):
@@ -208,8 +215,16 @@ def _redact_secrets(value):
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if str(k).lower() in _SECRET_KEYS and isinstance(v, str) and v.strip() and not _ENV_PLACEHOLDER_RE.match(v.strip()):
-                out[k] = "***REDACTED***"
+            if _is_secret_key(k) and v is not None and not isinstance(v, (dict, list)):
+                if isinstance(v, str):
+                    stripped = v.strip()
+                    if stripped and not _ENV_PLACEHOLDER_RE.match(stripped):
+                        out[k] = "***REDACTED***"
+                    else:
+                        out[k] = v
+                else:
+                    # 数字型/非字符串凭据（如纯数字 password）同样必须脱敏
+                    out[k] = "***REDACTED***"
             else:
                 out[k] = _redact_secrets(v)
         return out
@@ -230,7 +245,7 @@ def _resolve_env_value(value, *, key_name=""):
         return value
     var_name, fallback = m.group(1), m.group(2)
     # 敏感凭据保留 `${VAR}` 占位符由运行期读取环境，严禁在渲染阶段明文落盘
-    if key_name.lower() in _SECRET_KEYS:
+    if _is_secret_key(key_name):
         return f"${{{var_name}}}"
     env_val = os.environ.get(var_name)
     resolved = env_val.strip() if env_val is not None and env_val.strip() != "" else (fallback or "")
