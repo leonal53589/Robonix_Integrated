@@ -180,6 +180,7 @@ class VlaSkillConfig:
 
     # Control loop and double safety locks
     hz: float = 30.0
+    interp_substeps: int = 1
     default_max_steps: int = 60
     default_timeout_s: float = 30.0
     allow_execute: bool = False
@@ -212,6 +213,8 @@ class VlaSkillConfig:
             raise ValueError(f"speed_ratio 必须在 [1, 100] 范围内，当前为 {self.speed_ratio!r}")
         if not math.isfinite(self.hz) or self.hz <= 0.0:
             raise ValueError(f"hz 必须为正有限数，当前为 {self.hz!r}")
+        if int(self.interp_substeps) < 1:
+            raise ValueError(f"interp_substeps 必须 >= 1，当前为 {self.interp_substeps!r}")
         if not math.isfinite(self.infer_timeout_s) or self.infer_timeout_s <= 0.0:
             raise ValueError(f"infer_timeout_s 必须为正有限数，当前为 {self.infer_timeout_s!r}")
         if not math.isfinite(self.max_start_joint_diff_rad) or self.max_start_joint_diff_rad < 0.0:
@@ -335,6 +338,7 @@ class VlaSkillConfig:
             speed_ratio=_as_int(cfg.get("speed_ratio"), int(env_speed)),
             action_mode=action_mode,
             hz=_as_float(cfg.get("hz"), 30.0),
+            interp_substeps=_as_int(cfg.get("interp_substeps"), 1),
             default_max_steps=max(1, _as_int(cfg.get("default_max_steps"), 60)),
             default_timeout_s=max(1.0, _as_float(cfg.get("default_timeout_s"), 30.0)),
             allow_execute=_as_bool(cfg.get("allow_execute"), env_allow),

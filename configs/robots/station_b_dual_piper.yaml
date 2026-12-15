@@ -25,11 +25,13 @@ skill_config:
     desktop_config_path: "${PIPER_VLA_DESKTOP_CONFIG:-modules/SongLing_Arm/.work/data-collecting/desktop.json}"
     gripper_unit: meter
     hz: 30.0
+    interp_substeps: 5
     chunk_size: 50
-    exec_chunk_size: 25
-    prefetch_lead_steps: 18
-    chunk_blend_steps: 4
-    speed_ratio: "${PIPER_VLA_SPEED_RATIO:-40}"
+    exec_chunk_size: 32
+    prefetch_lead_steps: 24
+    chunk_blend_steps: 6
+    lowpass_alpha: 0.95
+    speed_ratio: "${PIPER_VLA_SPEED_RATIO:-100}"
     max_start_joint_diff_rad: 0.5
     infer_timeout_s: 5.0
     allow_execute: "${PIPER_VLA_ALLOW_EXECUTE:-false}"

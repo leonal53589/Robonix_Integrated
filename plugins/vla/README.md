@@ -1,6 +1,6 @@
 # VLA 插件实机部署与调优手册（工位 B / Jetson AGX Thor）
 
-本手册面向 `station_b_dual_piper`（Linux SocketCAN + 3×RealSense D435 + APXinf BF16 推理服务），提供从连接 Thor、拉起双路 CAN、启动模型服务到真机丝滑闭环部署的完整命令速查。
+本手册面向 `station_b_dual_piper`（Linux SocketCAN + 3×RealSense D435 + APXinf BF16 推理服务），提供从连接 Thor、拉起双路 CAN、启动模型服务到真机高成功率丝滑部署的完整命令速查。
 
 > 架构总览与多角色规范见 [plugins/README.md](../README.md)，能力契约见 [CAPABILITY.md](CAPABILITY.md)。
 
@@ -42,19 +42,22 @@ sudo ip link set dev can4 up type can bitrate 1000000
 sudo ip link set dev can5 up type can bitrate 1000000
 
 # 验证接口已 UP 且能收到 0x2A5~0x2A8 关节/夹爪反馈帧
-ip -br link show dev can4 dev can5
+ip -br link show type can
 candump -n 10 can4
 candump -n 10 can5
 ```
 
 也可从本地电脑一行远程拉起（加 `-t` 以支持 `sudo` 密码输入）：
 ```bash
-ssh -t thor "sudo ip link set dev can4 up type can bitrate 1000000 && sudo ip link set dev can5 up type can bitrate 1000000 && ip -br link show dev can4 dev can5"
+ssh -t thor "sudo ip link set dev can4 up type can bitrate 1000000 && sudo ip link set dev can5 up type can bitrate 1000000 && ip -br link show type can"
 ```
 
 ---
 
 ## 3. 在 Thor 上启动 / 检查 APXinf BF16 模型服务
+
+> **关键提示**：`--default-prompt` 与客户端 `--prompt` 必须与训练数据集逐字一致！当前 `plate_transfer_v1_full_step4999_bf16` 训练使用的 prompt 为：
+> `Pick up the plate from the rack with the left arm and place it flat on the table, then pick up the plate with the right arm and move it to the target area.`
 
 ```bash
 # 检查 8000 端口与常驻服务
@@ -69,7 +72,7 @@ nohup ../third_party/APXinf-robo/.venv/bin/python \
   --precision bf16 \
   --host 127.0.0.1 \
   --port 8000 \
-  --default-prompt "pick up a plate with the left arm, hold it steady, pick up a candy with the right arm and place it on the plate, then transfer the plate to the right" \
+  --default-prompt "Pick up the plate from the rack with the left arm and place it flat on the table, then pick up the plate with the right arm and move it to the target area." \
   >/tmp/apxinf_robonix_step4999.log 2>&1 </dev/null &
 echo $! > /tmp/apxinf_robonix_step4999.pid
 ```
@@ -91,14 +94,15 @@ cd ~/Robonix_Integrated/modules/SongLing_Arm
   --backend sdk --camera-backend realsense \
   --gripper-unit meter --observation-format aloha \
   --host 127.0.0.1 --port 8000 \
-  --chunk-size 50 --exec-chunk-size 25 --prefetch-lead-steps 18 --chunk-blend-steps 4 \
-  --hz 30 --speed-ratio 40 \
-  --profile-timing \
-  --prompt "pick up a plate with the left arm, hold it steady, pick up a candy with the right arm and place it on the plate, then transfer the plate to the right"
+  --chunk-size 50 --exec-chunk-size 32 --prefetch-lead-steps 24 --chunk-blend-steps 6 \
+  --lowpass-alpha 0.95 --interp-substeps 5 \
+  --hz 30 --speed-ratio 100 \
+  --print-every 15 --profile-timing \
+  --prompt "Pick up the plate from the rack with the left arm and place it flat on the table, then pick up the plate with the right arm and move it to the target area."
 ```
 确认开头输出 `Preflight dry-run OK: max_start_joint_diff=...` 小于 `0.5 rad`（约 `28.6°`），且三路相机与双臂反馈正常，按 `Ctrl+C` 结束干跑。
 
-### 4.2 实机上电运行（连贯丝滑推荐参数）
+### 4.2 实机上电运行（高成功率 + 150 Hz 零相位微步插值丝滑版）
 确认工作区清空、双臂不在示教模式、实体急停与 `Ctrl+C` 触手可及后执行：
 ```bash
 cd ~/Robonix_Integrated/modules/SongLing_Arm
@@ -107,27 +111,27 @@ cd ~/Robonix_Integrated/modules/SongLing_Arm
   --backend sdk --camera-backend realsense \
   --gripper-unit meter --observation-format aloha \
   --host 127.0.0.1 --port 8000 \
-  --chunk-size 50 --exec-chunk-size 30 --prefetch-lead-steps 22 --chunk-blend-steps 8 \
-  --lowpass-alpha 0.6 --max-joint-delta-rad 0.05 \
-  --hz 30 --speed-ratio 60 \
-  --profile-timing --execute \
-  --prompt "pick up a plate with the left arm, hold it steady, pick up a candy with the right arm and place it on the plate, then transfer the plate to the right"
+  --chunk-size 50 --exec-chunk-size 32 --prefetch-lead-steps 24 --chunk-blend-steps 6 \
+  --lowpass-alpha 0.95 --interp-substeps 5 \
+  --hz 30 --speed-ratio 100 \
+  --print-every 15 --profile-timing --execute \
+  --prompt "Pick up the plate from the rack with the left arm and place it flat on the table, then pick up the plate with the right arm and move it to the target area."
 ```
 > 运行中随时按 `Ctrl+C` 会触发 `safe_stop()` 低速保持在当前位姿（不会直接失能掉臂）。
 
 ---
 
-## 5. 动作连贯 / 丝滑度调参速查
+## 5. 参数作用与丝滑/成功率调参速查
 
-当前默认开启松灵高跟随模式（`high_follow: true`, `mit_mode=0xAD`），该模式下固件会直接高速跟踪 30 Hz 目标点（`--speed-ratio` 基本不作用于高跟随内部速度规划），因此决定连贯丝滑度的核心是控制端 4 个参数：
-
-| 现象（结合 `--profile-timing` 判断） | 根因 | 推荐调整 |
+| 参数 | 作用 | 推荐值与调优建议 |
 |---|---|---|
-| `overruns` 持续上涨、隔 1 秒卡顿一下 | 离散状态长度变化触发 CUDA Graph 重捕获（470–550 ms），超出异步预取提前量 | 增大 `--exec-chunk-size 30 --prefetch-lead-steps 22`（提前量 733 ms，彻底兜住重捕获） |
-| `overruns=0`，但换 chunk 处“顿一下/折一下” | 新旧 chunk 预测轨迹在边界处略有分叉，混合窗口太短 | 增大 `--chunk-blend-steps 8`（甚至 `10`；夹爪免混合，不影响开合清晰度） |
-| 机械臂行进中有高频微颤/抖动 | 高跟随模式直接放大了 30 Hz 帧间噪声 | 降低 `--lowpass-alpha` 到 `0.55–0.65`（仅滤波 6 轴关节，夹爪不经过 EMA） |
-| 偶发动作偏冲/速度太快 | 单步允许最大角增量偏宽 | 收紧 `--max-joint-delta-rad` 到 `0.04–0.05`（30 Hz 下约 `69–86°/s`） |
-| 精细操作（如夹糖）响应偏慢/滞后 | 滤波过重或单 chunk 执行过长 | 回调为 `--exec-chunk-size 25 --prefetch-lead-steps 19 --chunk-blend-steps 6 --lowpass-alpha 0.7` |
+| `--prompt` | 任务语言条件，必须与训练逐字一致 | **严禁随意改写**，OOD 指令会直接导致成功率骤降 |
+| `--lowpass-alpha` | 6 轴关节 EMA 平滑系数（`1.0` = 关闭；夹爪不经过 EMA） | **推荐 `0.95`（或 `1.0`）**；压低（≤`0.7`）会导致手臂滞后于夹爪开合，抓薄盘子易夹空 |
+| `--interp-substeps` | 单 30 Hz 节拍内对 14 维做零相位同步微步插值（`5` → 150 Hz，每 6.7 ms 一帧） | **推荐 `5`（可试 `4–6`）**；消除高跟随（200 Hz）接 30 Hz 阶梯指令的“一顿一顿”，且 0 相位滞后、不掉成功率 |
+| `--exec-chunk-size` / `--prefetch-lead-steps` | 差值决定重规划触发间隔，`lead/30s` 是抗重捕获缓冲 | **推荐 `32 / 24`**（800 ms 缓冲兜住 Thor CUDA Graph 重捕获，`overruns` 归零）；也可用 `25 / 18` |
+| `--chunk-blend-steps` | 新旧 chunk 切换时的关节线性过渡步数（夹爪免混合） | **推荐 `6`**（边界稍顿可加到 `8`，精细抓放嫌滞后可回调 `4`） |
+| `--max-joint-delta-rad` | 单 30 Hz 步最大允许关节增量（硬安全限幅） | **保持默认 `0.08`**；压太低会削峰导致快速下探/翻腕落后于夹爪 |
+| `--speed-ratio` | 底层 `MotionCtrl_2` 速度百分比 | 实机验证用 **`100`**；首次陌生桌面可临时用 `40` |
 
 ---
 

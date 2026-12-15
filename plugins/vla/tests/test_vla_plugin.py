@@ -697,6 +697,40 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         env_mock = PartnerBLinuxApxinfAdapter().build_env(mock_missing, execute=False)
         env_mock.close()
 
+    def test_vla_runner_substep_interpolation_executes_exact_substeps(self) -> None:
+        recorded: list[np.ndarray] = []
+
+        class _StepRecordEnv(_FakeEnv):
+            def step(self, action, action_mode: str = "absolute_joint", return_observation: bool = False) -> None:
+                super().step(action, action_mode=action_mode, return_observation=return_observation)
+                recorded.append(np.asarray(action["left"], dtype=np.float32).copy())
+
+        class _ConstTargetPolicy(_SlowPolicy):
+            def predict(self, images, state) -> np.ndarray:
+                out = np.zeros((14,), dtype=np.float32)
+                out[0] = 0.05
+                out[6] = 0.05
+                return out
+
+        env = _StepRecordEnv()
+        cfg = VlaSkillConfig(
+            hz=30.0,
+            interp_substeps=5,
+            lowpass_alpha=0.95,
+            smooth_actions=False,
+            allow_execute=True,
+        )
+        mgr = VlaRunManager(cfg, env_factory=lambda _c, _e: env, policy_factory=lambda _c, _p: _ConstTargetPolicy())
+        ok, rid, detail = mgr.start_run("pick plate", max_steps=2, timeout_s=3.0, execute=True)
+        self.assertTrue(ok, detail)
+        _, state, term = _wait_terminal(mgr, rid)
+        self.assertEqual(state, "SUCCEEDED", term)
+        # 2 个主步 × 5 个微步 = 10 次 env.step，第 5 步精确命中 0.05
+        self.assertEqual(len(recorded), 10)
+        self.assertAlmostEqual(float(recorded[0][0]), 0.01, places=5)
+        self.assertAlmostEqual(float(recorded[4][0]), 0.05, places=5)
+        self.assertAlmostEqual(float(recorded[4][6]), 0.05, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

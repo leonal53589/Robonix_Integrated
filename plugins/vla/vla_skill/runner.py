@@ -123,18 +123,76 @@ def _resolve_preflight_helpers(backend: str):
     """优先加载 SongLing_Arm 共享 preflight 真源；实机模式下缺失则拒绝启动。"""
     try:
         ensure_songling_paths()
+        from piperx_toolkit.deploy.policy_runner import execute_action_with_interpolation
         from piperx_toolkit.deploy.preflight import (
             check_start_joint_diff,
             validate_server_contract,
         )
 
-        return validate_server_contract, check_start_joint_diff
+        return validate_server_contract, check_start_joint_diff, execute_action_with_interpolation
     except ImportError as exc:
         if backend == "sdk":
             raise RuntimeError(
                 f"实机模式（backend='sdk'）无法加载共享安全检查模块 piperx_toolkit.deploy.preflight: {exc}"
             ) from exc
-        return _fallback_validate_server_contract, _fallback_check_start_joint_diff
+        return _fallback_validate_server_contract, _fallback_check_start_joint_diff, _fallback_execute_with_interpolation
+
+
+def _fallback_execute_with_interpolation(
+    env: Any,
+    action: dict[str, np.ndarray | None],
+    *,
+    obs: dict[str, np.ndarray],
+    previous_action: dict[str, np.ndarray | None] | None,
+    action_mode: str,
+    step_dt: float,
+    interp_substeps: int = 1,
+    cancel_wait_fn: Callable[[float], bool] | None = None,
+    step_deadline: float | None = None,
+) -> bool:
+    substeps = int(interp_substeps)
+    if substeps <= 1 or action_mode != "absolute_joint":
+        env.step(action, action_mode=action_mode, return_observation=False)
+        return True
+    t0 = time.monotonic()
+    budget = min(float(step_dt), max(0.0, float(step_deadline) - t0)) if step_deadline is not None else max(0.0, float(step_dt))
+    if budget < 0.004:
+        env.step(action, action_mode=action_mode, return_observation=False)
+        return True
+    starts: dict[str, np.ndarray | None] = {"left": None, "right": None}
+    targets: dict[str, np.ndarray | None] = {"left": None, "right": None}
+    for side in ("left", "right"):
+        tgt = action.get(side)
+        if tgt is None:
+            continue
+        tgt_arr = np.asarray(tgt, dtype=np.float32).reshape(-1)
+        targets[side] = tgt_arr
+        prev_val = previous_action.get(side) if previous_action is not None else None
+        if prev_val is not None:
+            starts[side] = np.asarray(prev_val, dtype=np.float32).reshape(-1)
+        elif f"{side}_joint_pos" in obs and obs[f"{side}_joint_pos"] is not None:
+            starts[side] = np.asarray(obs[f"{side}_joint_pos"], dtype=np.float32).reshape(-1)
+        else:
+            starts[side] = tgt_arr
+    sub_dt = budget / float(substeps)
+    for k in range(1, substeps + 1):
+        frac = float(k) / float(substeps)
+        frame: dict[str, np.ndarray | None] = {"left": None, "right": None}
+        for side in ("left", "right"):
+            tgt_arr = targets[side]
+            if tgt_arr is None:
+                continue
+            frame[side] = tgt_arr.copy() if k == substeps else (starts[side] + frac * (tgt_arr - starts[side])).astype(np.float32)  # type: ignore[operator]
+        env.step(frame, action_mode=action_mode, return_observation=False)
+        if k < substeps:
+            wait_s = (t0 + k * sub_dt) - time.monotonic()
+            if wait_s > 0.0:
+                if cancel_wait_fn is not None:
+                    if cancel_wait_fn(wait_s):
+                        return False
+                else:
+                    time.sleep(wait_s)
+    return True
 
 
 def _call_policy_factory(
@@ -366,7 +424,9 @@ class VlaRunManager:
             if strict_sdk_execute and not self.config.guard_motion_mode:
                 raise RuntimeError("实机执行模式（backend='sdk'）禁止关闭 guard_motion_mode")
 
-            validate_server_contract, check_start_joint_diff = _resolve_preflight_helpers(self.config.backend)
+            validate_server_contract, check_start_joint_diff, execute_with_interp = _resolve_preflight_helpers(
+                self.config.backend
+            )
 
             env = self._env_factory(self.config, record.execute)
             if strict_sdk_execute:
@@ -524,6 +584,7 @@ class VlaRunManager:
                 if smoother is not None:
                     action = smoother.filter(action, obs, previous_action)
 
+                step_deadline = next_tick + dt
                 if record.execute:
                     if strict_sdk_execute:
                         env.guard_can_accept_motion()
@@ -538,14 +599,31 @@ class VlaRunManager:
                     if aborted is not None:
                         terminal_state, terminal_detail = aborted
                         return
-                    # 锁外下发硬件命令，确保 cancel() 可随时即时打断
-                    env.step(action, action_mode=self.config.action_mode, return_observation=False)
+                    # 锁外下发硬件命令（支持零相位同步微步插值），确保 cancel() 可随时即时打断
+                    finished_step = execute_with_interp(
+                        env,
+                        action,
+                        obs=obs,
+                        previous_action=previous_action,
+                        action_mode=self.config.action_mode,
+                        step_dt=dt,
+                        interp_substeps=self.config.interp_substeps,
+                        cancel_wait_fn=cancel_event.wait,
+                        step_deadline=step_deadline,
+                    )
+                    if not finished_step:
+                        terminal_state = "CANCELED"
+                        terminal_detail = (
+                            f"canceled cleanly during substep interpolation at step={step}/{record.max_steps} "
+                            f"({time.monotonic() - t_start:.2f}s)"
+                        )
+                        return
 
                 previous_action = action
                 step += 1
 
                 # 绝对时间锚点节拍控制（含观测与推理耗时，避免相对 sleep 掉频与超期追账）
-                next_tick += dt
+                next_tick = step_deadline
                 now = time.monotonic()
                 sleep_s = next_tick - now
                 if sleep_s <= 0.0:
