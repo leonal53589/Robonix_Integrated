@@ -123,3 +123,5 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s plugins/vla/tests -v
 PYTHONNOUSERSITE=1 python3 -m unittest discover -s plugins/peer_comm/tests -v
 PYTHONPATH=integration PYTHONNOUSERSITE=1 python3 -m unittest -v test_profiles test_robot_configs test_jobs
 ```
+
+> 工位 B（Thor 双臂 CAN 拉起、APXinf BF16 服务启动、Dry-run / 真机丝滑调参）实操命令见 [plugins/vla/README.md](vla/README.md)。
