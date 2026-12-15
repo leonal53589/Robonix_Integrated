@@ -186,6 +186,11 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         self.assertEqual(run_id2, "")
         self.assertIn(run_id, detail2)
 
+        deadline = time.monotonic() + 2.0
+        while policy.calls == 0 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self.assertGreaterEqual(policy.calls, 1)
+
         accepted, _ = mgr.cancel(run_id, reason="unit test")
         self.assertTrue(accepted)
         _, state, detail = _wait_terminal(mgr, run_id)
@@ -441,6 +446,256 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         self.assertTrue(ok2)
         _, state2, detail2 = _wait_terminal(mgr_ok, run2)
         self.assertEqual(state2, "SUCCEEDED", detail2)
+
+    def test_p0_default_images_keys_feed_non_black_frames_to_openpi_remote(self) -> None:
+        from vla_skill.adapters.base import default_images, default_state, split_bimanual_action
+        from vla_skill.config import ensure_songling_paths
+
+        ensure_songling_paths()
+        from piperx_toolkit.deploy.openpi_remote import OpenPIRemotePolicy
+
+        front = np.full((64, 64, 3), (255, 0, 0), dtype=np.uint8)
+        left_w = np.full((64, 64, 3), (0, 255, 0), dtype=np.uint8)
+        right_w = np.full((64, 64, 3), (0, 0, 255), dtype=np.uint8)
+        obs = {
+            "left_joint_pos": np.full((7,), 0.1, dtype=np.float32),
+            "right_joint_pos": np.full((7,), -0.1, dtype=np.float32),
+            "front_color": front,
+            "left_wrist_color": left_w,
+            "right_wrist_color": right_w,
+        }
+        imgs = default_images(obs)
+        self.assertEqual(set(imgs.keys()), {"front", "left_wrist", "right_wrist"})
+
+        policy = OpenPIRemotePolicy.__new__(OpenPIRemotePolicy)
+        policy.prompt = "move plate"
+        policy.observation_format = "aloha"
+        policy.resize = 64
+        policy.require_all_cameras = True
+        payload = policy.make_observation(imgs, default_state(obs))
+        # ALOHA 布局为 CHW (3, H, W)：确认三路图像均非黑且通道精确对应 RGB
+        self.assertGreater(int(payload["images"]["cam_high"][0].mean()), 200)
+        self.assertEqual(int(payload["images"]["cam_high"][1].mean()), 0)
+        self.assertGreater(int(payload["images"]["cam_left_wrist"][1].mean()), 200)
+        self.assertGreater(int(payload["images"]["cam_right_wrist"][2].mean()), 200)
+
+        # 短动作和缺失状态严禁静默补 0
+        with self.assertRaises(ValueError):
+            split_bimanual_action(np.zeros((10,), dtype=np.float32))
+        with self.assertRaises(ValueError):
+            default_state({"left_joint_pos": np.zeros((7,), dtype=np.float32)})
+
+    def test_p0_fallback_smoother_clamps_after_ema_and_keeps_gripper_unsmoothed(self) -> None:
+        from vla_skill.adapters.base import FallbackActionSmoother
+
+        smoother = FallbackActionSmoother(
+            max_joint_delta_rad=0.05,
+            max_gripper_delta=0.02,
+            gripper_min=0.0,
+            gripper_max=0.07,
+            lowpass_alpha=0.5,
+        )
+        obs = {
+            "left_joint_pos": np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.01], dtype=np.float32),
+            "right_joint_pos": np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.06], dtype=np.float32),
+        }
+        prev = {
+            "left": np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.07], dtype=np.float32),
+            "right": np.array([-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32),
+        }
+        action = {
+            "left": np.array([0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.025], dtype=np.float32),
+            "right": np.array([-0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.09], dtype=np.float32),
+        }
+        out = smoother.filter(action, obs, prev)
+        # EMA 后仍须硬限幅在 current +/- 0.05 内
+        self.assertLessEqual(abs(float(out["left"][0] - obs["left_joint_pos"][0])), 0.0501)
+        self.assertLessEqual(abs(float(out["right"][0] - obs["right_joint_pos"][0])), 0.0501)
+        # 夹爪不经 EMA（不受 prev[6]=0.07 拖曳），且硬截断在物理上限 0.07
+        self.assertAlmostEqual(float(out["left"][6]), 0.025, places=5)
+        self.assertAlmostEqual(float(out["right"][6]), 0.07, places=5)
+
+    def test_p0_server_contract_and_start_joint_diff_block_enable(self) -> None:
+        events: list[str] = []
+
+        class _GuardedEnv(_FakeEnv):
+            def check_cameras_healthy(self) -> None:
+                events.append("cam_ok")
+
+            def validate_action(self, action, action_mode: str = "absolute_joint") -> None:
+                events.append("validate")
+
+            def enable_arms(self) -> None:
+                events.append("enable_arms")
+
+            def safe_stop(self) -> None:
+                events.append("safe_stop")
+
+        class _MetaPolicy(_SlowPolicy):
+            def __init__(self, meta: dict, action_val: float = 0.0) -> None:
+                super().__init__()
+                self._meta = meta
+                self._action_val = action_val
+
+            def get_server_metadata(self) -> dict:
+                return dict(self._meta)
+
+            def predict(self, images, state) -> np.ndarray:
+                out = np.zeros((14,), dtype=np.float32)
+                out[0] = self._action_val
+                return out
+
+        cfg = VlaSkillConfig(hz=100.0, allow_execute=True, max_start_joint_diff_rad=0.5)
+
+        # 1. 空 metadata 在 execute=True 下必须拦截
+        events.clear()
+        mgr1 = VlaRunManager(cfg, env_factory=lambda _c, _e: _GuardedEnv(), policy_factory=lambda _c, _p: _MetaPolicy({}))
+        ok, rid, _ = mgr1.start_run("pick", max_steps=2, execute=True)
+        self.assertTrue(ok)
+        _, state, detail = _wait_terminal(mgr1, rid)
+        self.assertEqual(state, "FAILED", detail)
+        self.assertNotIn("enable_arms", events)
+
+        # 2. 错误 joint_unit 必须拦截
+        events.clear()
+        bad_meta = {"gripper_unit": "meter", "joint_unit": "degree", "action_dim": 14}
+        mgr2 = VlaRunManager(cfg, env_factory=lambda _c, _e: _GuardedEnv(), policy_factory=lambda _c, _p: _MetaPolicy(bad_meta))
+        ok, rid, _ = mgr2.start_run("pick", max_steps=2, execute=True)
+        self.assertTrue(ok)
+        _, state, detail = _wait_terminal(mgr2, rid)
+        self.assertEqual(state, "FAILED", detail)
+        self.assertNotIn("enable_arms", events)
+
+        # 3. 首步关节偏差 0.8 rad > 0.5 rad 必须在 enable_arms 前拦截
+        events.clear()
+        good_meta = {
+            "gripper_unit": "meter",
+            "joint_unit": "radian",
+            "action_dim": 14,
+            "action_mode": "absolute_joint",
+            "observation_format": "aloha",
+            "action_horizon": 50,
+        }
+        mgr3 = VlaRunManager(
+            cfg,
+            env_factory=lambda _c, _e: _GuardedEnv(),
+            policy_factory=lambda _c, _p: _MetaPolicy(good_meta, action_val=0.8),
+        )
+        ok, rid, _ = mgr3.start_run("pick", max_steps=2, execute=True)
+        self.assertTrue(ok)
+        _, state, detail = _wait_terminal(mgr3, rid)
+        self.assertEqual(state, "FAILED", detail)
+        self.assertIn("偏差过大", detail)
+        self.assertNotIn("enable_arms", events)
+
+    def test_p0_smoother_failure_and_safe_stop_before_terminal_state(self) -> None:
+        # 1. build_smoother 抛异常必须干净转入 FAILED 并释放锁
+        class _BrokenSmootherAdapter(MockVlaAdapter):
+            def build_smoother(self, config):
+                raise RuntimeError("boom smoother")
+
+        cfg = VlaSkillConfig(hz=100.0, allow_execute=False)
+        mgr = VlaRunManager(cfg, adapter=_BrokenSmootherAdapter())
+        ok, rid, _ = mgr.start_run("pick", max_steps=2, execute=False)
+        self.assertTrue(ok)
+        _, state, detail = _wait_terminal(mgr, rid)
+        self.assertEqual(state, "FAILED", detail)
+        self.assertIn("boom smoother", detail)
+        self.assertTrue(mgr.is_idle())
+
+        # 2. 终态 SUCCEEDED 发布前必须已完成 safe_stop() 和 env.close()
+        order: list[str] = []
+
+        class _OrderEnv(_FakeEnv):
+            def enable_arms(self) -> None:
+                order.append("enable")
+
+            def safe_stop(self) -> None:
+                time.sleep(0.03)
+                order.append("safe_stop")
+
+            def close(self) -> None:
+                order.append("close")
+                super().close()
+
+        env = _OrderEnv()
+        cfg_exec = VlaSkillConfig(hz=200.0, allow_execute=True)
+        mgr2 = VlaRunManager(cfg_exec, env_factory=lambda _c, _e: env, policy_factory=lambda _c, _p: _SlowPolicy())
+        ok2, rid2, _ = mgr2.start_run("pick", max_steps=2, execute=True)
+        self.assertTrue(ok2)
+        _, state2, detail2 = _wait_terminal(mgr2, rid2)
+        self.assertEqual(state2, "SUCCEEDED", detail2)
+        self.assertEqual(order, ["enable", "safe_stop", "close"])
+        self.assertTrue(env.closed)
+
+    def test_p0_sdk_strict_guards_and_config_validation(self) -> None:
+        from vla_skill.adapters import partner_b_linux_apxinf as pb_mod
+
+        # 1. 非法配置组合与参数越界立即拒收
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(speed_ratio=0)
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(speed_ratio=101)
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(chunk_size=10, exec_chunk_size=20)
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(adapter="partner_b_linux_apxinf", backend="windows_can")
+        with self.assertRaises(ValueError):
+            VlaSkillConfig.from_dict({"allow_execute": "maybe"})
+
+        # 2. sdk 模式下 build_smoother 发生 ImportError 严禁静默降级为 FallbackActionSmoother
+        sdk_cfg = VlaSkillConfig(
+            adapter="partner_b_linux_apxinf",
+            policy_mode="openpi",
+            backend="sdk",
+            camera_backend="realsense",
+            allow_execute=True,
+        )
+        with mock.patch.object(pb_mod, "_load_toolkit", side_effect=ImportError("missing toolkit")):
+            with self.assertRaisesRegex(RuntimeError, "禁止静默降级"):
+                PartnerBLinuxApxinfAdapter().build_smoother(sdk_cfg)
+
+        # 3. require_all_cameras 随当次 execute 参数切换，而非写死看 allow_execute
+        captured: list[bool] = []
+
+        def _cap_ctor(**kwargs):
+            captured.append(bool(kwargs.get("require_all_cameras")))
+            return _SlowPolicy()
+
+        with mock.patch.object(pb_mod, "OpenPIRemotePolicy", _cap_ctor):
+            PartnerBLinuxApxinfAdapter().build_policy(sdk_cfg, "pick", execute=False)
+            PartnerBLinuxApxinfAdapter().build_policy(sdk_cfg, "pick", execute=True)
+        self.assertEqual(captured, [False, True])
+
+        # 4. sdk execute=True 缺少安全接口（如 check_cameras_healthy / safe_stop）必须拒收
+        mgr = VlaRunManager(sdk_cfg, env_factory=lambda _c, _e: _FakeEnv(), policy_factory=lambda _c, _p: _SlowPolicy())
+        ok, rid, _ = mgr.start_run("pick", max_steps=1, execute=True)
+        self.assertTrue(ok)
+        _, state, detail = _wait_terminal(mgr, rid)
+        self.assertEqual(state, "FAILED", detail)
+        self.assertIn("缺少必需安全控制接口", detail)
+
+        # 5. desktop_config_path 不存在时：sdk 必须 fail-fast，mock 可安全跳过
+        missing_desktop = "/tmp/definitely_missing_desktop_config_xyz.json"
+        sdk_missing = VlaSkillConfig(
+            adapter="partner_b_linux_apxinf",
+            policy_mode="openpi",
+            backend="sdk",
+            camera_backend="realsense",
+            desktop_config_path=missing_desktop,
+        )
+        with self.assertRaises(FileNotFoundError):
+            PartnerBLinuxApxinfAdapter().build_env(sdk_missing, execute=False)
+
+        mock_missing = VlaSkillConfig(
+            adapter="partner_b_linux_apxinf",
+            policy_mode="mock",
+            backend="mock",
+            camera_backend="mock",
+            desktop_config_path=missing_desktop,
+        )
+        env_mock = PartnerBLinuxApxinfAdapter().build_env(mock_missing, execute=False)
+        env_mock.close()
 
 
 if __name__ == "__main__":

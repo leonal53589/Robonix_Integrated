@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
+import math
 import threading
 import time
 import uuid
@@ -19,9 +21,137 @@ from .adapters.base import (
     read_observation,
     split_bimanual_action,
 )
-from .config import VlaSkillConfig
+from .config import VlaSkillConfig, ensure_songling_paths
 
 log = logging.getLogger("vla_skill.runner")
+
+REQUIRED_SDK_ENV_METHODS = (
+    "guard_can_accept_motion",
+    "check_cameras_healthy",
+    "validate_action",
+    "enable_arms",
+    "safe_stop",
+    "step",
+    "close",
+)
+
+
+def _fallback_validate_server_contract(
+    metadata: dict[str, Any] | None,
+    *,
+    execute: bool,
+    gripper_unit: str,
+    action_dim: int,
+    action_mode: str,
+    observation_format: str,
+    chunk_size: int,
+    prompt: str = "",
+) -> None:
+    if not metadata:
+        if execute:
+            raise ValueError("实机执行模式下服务端返回了空 metadata，无法核验夹爪/关节单位与动作契约，拒绝启动")
+        return
+    server_unit = metadata.get("gripper_unit")
+    if server_unit is not None:
+        if server_unit not in ("norm", "meter"):
+            raise ValueError(f"服务端声明了未知的 gripper_unit={server_unit!r}")
+        if server_unit != gripper_unit:
+            raise ValueError(
+                f"夹爪单位不匹配：服务端要求 gripper_unit={server_unit!r}，当前配置为 {gripper_unit!r}"
+            )
+    elif execute:
+        raise ValueError("实机执行模式下服务端 metadata 缺少 gripper_unit，拒绝启动")
+    server_joint_unit = metadata.get("joint_unit")
+    if server_joint_unit is not None and server_joint_unit != "radian":
+        raise ValueError(f"关节单位不匹配：期望 'radian'，服务端声明为 {server_joint_unit!r}")
+    server_action_dim = metadata.get("action_dim")
+    if isinstance(server_action_dim, int) and server_action_dim > 0 and server_action_dim != action_dim:
+        raise ValueError(
+            f"动作维度不匹配：服务端声明 action_dim={server_action_dim}，当前配置为 {action_dim}"
+        )
+    server_mode = metadata.get("action_mode")
+    if isinstance(server_mode, str) and server_mode and server_mode != action_mode:
+        raise ValueError(
+            f"动作模式不匹配：服务端声明 action_mode={server_mode!r}，当前配置为 {action_mode!r}"
+        )
+    server_obs_fmt = metadata.get("observation_format")
+    if isinstance(server_obs_fmt, str) and server_obs_fmt and server_obs_fmt != observation_format:
+        raise ValueError(
+            f"观测格式不匹配：服务端要求 observation_format={server_obs_fmt!r}，当前配置为 {observation_format!r}"
+        )
+    server_horizon = metadata.get("action_horizon")
+    if isinstance(server_horizon, int) and server_horizon > 0 and chunk_size > server_horizon:
+        raise ValueError(
+            f"chunk_size ({chunk_size}) 超过服务端模型 action_horizon ({server_horizon})"
+        )
+    if metadata.get("engine") == "apxinf":
+        if not str(prompt or "").strip() and not bool(metadata.get("has_default_prompt")):
+            raise ValueError("APXinf 服务端未配置 --default-prompt 且客户端 prompt 为空")
+
+
+def _fallback_check_start_joint_diff(
+    obs: dict[str, np.ndarray],
+    split_action: dict[str, np.ndarray | None],
+    *,
+    execute: bool,
+    action_mode: str,
+    max_start_joint_diff_rad: float,
+) -> float:
+    if action_mode != "absolute_joint":
+        return 0.0
+    diffs: list[float] = []
+    for side in ("left", "right"):
+        pred = split_action.get(side)
+        if pred is None:
+            continue
+        key = f"{side}_joint_pos"
+        if key not in obs:
+            raise ValueError(f"当前观测缺少 {key}，无法核验首步关节偏差")
+        cur = np.asarray(obs[key], dtype=np.float32).reshape(-1)
+        pred_arr = np.asarray(pred, dtype=np.float32).reshape(-1)
+        diffs.append(float(np.max(np.abs(pred_arr[:6] - cur[:6]))))
+    max_diff = max(diffs) if diffs else 0.0
+    if execute and max_start_joint_diff_rad > 0 and max_diff > max_start_joint_diff_rad:
+        raise RuntimeError(
+            f"首步预测关节目标与当前位姿偏差过大：{max_diff:.3f} rad ({math.degrees(max_diff):.1f}°) "
+            f"> 阈值 {max_start_joint_diff_rad:.3f} rad，拒绝使能双臂！"
+        )
+    return max_diff
+
+
+def _resolve_preflight_helpers(backend: str):
+    """优先加载 SongLing_Arm 共享 preflight 真源；实机模式下缺失则拒绝启动。"""
+    try:
+        ensure_songling_paths()
+        from piperx_toolkit.deploy.preflight import (
+            check_start_joint_diff,
+            validate_server_contract,
+        )
+
+        return validate_server_contract, check_start_joint_diff
+    except ImportError as exc:
+        if backend == "sdk":
+            raise RuntimeError(
+                f"实机模式（backend='sdk'）无法加载共享安全检查模块 piperx_toolkit.deploy.preflight: {exc}"
+            ) from exc
+        return _fallback_validate_server_contract, _fallback_check_start_joint_diff
+
+
+def _call_policy_factory(
+    factory: Callable[..., Any],
+    config: VlaSkillConfig,
+    prompt: str,
+    *,
+    execute: bool,
+) -> Any:
+    try:
+        sig = inspect.signature(factory)
+    except (TypeError, ValueError):
+        return factory(config, prompt)
+    params = sig.parameters
+    if "execute" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return factory(config, prompt, execute=execute)
+    return factory(config, prompt)
 
 
 @dataclass
@@ -37,6 +167,7 @@ class RunRecord:
     state: str = "PENDING"
     detail: str = ""
     steps_done: int = 0
+    overrun_count: int = 0
     started_at: float = field(default_factory=time.monotonic)
     finished_at: float | None = None
 
@@ -50,7 +181,7 @@ class VlaRunManager:
         *,
         adapter: PolicyBackendAdapter | None = None,
         env_factory: Callable[[VlaSkillConfig, bool], Any] | None = None,
-        policy_factory: Callable[[VlaSkillConfig, str], Any] | None = None,
+        policy_factory: Callable[..., Any] | None = None,
     ) -> None:
         self.config = config
         self.adapter = adapter or select_adapter(config)
@@ -63,6 +194,12 @@ class VlaRunManager:
         self._active_run_id: str | None = None
         self._cancel_event: threading.Event | None = None
         self._worker: threading.Thread | None = None
+
+    def is_idle(self) -> bool:
+        with self._lock:
+            worker = self._worker
+            active = self._active_run_id
+        return active is None and (worker is None or not worker.is_alive())
 
     def start_run(
         self,
@@ -93,11 +230,11 @@ class VlaRunManager:
             )
 
         with self._lock:
-            if self._active_run_id is not None:
+            if self._active_run_id is not None or (self._worker is not None and self._worker.is_alive()):
                 return (
                     False,
                     "",
-                    f"已有活动或正在释放硬件的 VLA 任务 {self._active_run_id}，请稍候完成或先取消",
+                    f"已有活动或正在释放硬件的 VLA 任务 {self._active_run_id or 'previous'}，请稍候完成或先取消",
                 )
 
             run_id = f"vla-{uuid.uuid4().hex[:8]}"
@@ -153,54 +290,61 @@ class VlaRunManager:
                 rec.detail = f"canceling ({reason}) at step={rec.steps_done}/{rec.max_steps}"
             return True, f"cancel requested for {target_id}: {reason}"
 
-    def wait_idle(self, timeout_s: float = 5.0) -> None:
+    def wait_idle(self, timeout_s: float = 5.0) -> bool:
         with self._lock:
             worker = self._worker
         if worker is not None and worker.is_alive():
             worker.join(timeout=timeout_s)
+        return self.is_idle()
 
-    def _finish(self, record: RunRecord, state: str, detail: str) -> None:
+    def _finish_and_release(self, record: RunRecord, state: str, detail: str) -> None:
+        """在硬件安全停机与关闭完全结束后，原子发布终态并释放活动锁。"""
         with self._lock:
             record.state = state
             record.detail = detail
             record.finished_at = time.monotonic()
-
-    def _release_active(self, run_id: str) -> None:
-        with self._lock:
-            if self._active_run_id == run_id:
+            if self._active_run_id == record.run_id:
                 self._active_run_id = None
                 self._cancel_event = None
+
+    def _assert_sdk_env_safety_interface(self, env: Any) -> None:
+        missing = [m for m in REQUIRED_SDK_ENV_METHODS if not callable(getattr(env, m, None))]
+        if missing:
+            raise RuntimeError(f"实机执行环境缺少必需安全控制接口 {missing}，拒绝使能双臂")
 
     def _run_worker(self, record: RunRecord, cancel_event: threading.Event) -> None:
         env = None
         policy = None
         dt = 1.0 / self.config.hz
-        smoother = self.adapter.build_smoother(self.config)
         t_start = time.monotonic()
         arms_enabled = False
+        strict_sdk_execute = bool(record.execute and self.config.backend == "sdk")
+        terminal_state = "FAILED"
+        terminal_detail = "worker exited unexpectedly"
 
-        def _abort_if_canceled_or_timed_out(stage: str, cur_step: int = 0) -> bool:
+        def _check_abort(stage: str, cur_step: int = 0) -> tuple[str, str] | None:
+            elapsed_s = time.monotonic() - t_start
             if cancel_event.is_set():
-                elapsed_s = time.monotonic() - t_start
-                self._finish(
-                    record,
+                return (
                     "CANCELED",
                     f"canceled cleanly at {stage} step={cur_step}/{record.max_steps} ({elapsed_s:.2f}s)",
                 )
-                return True
-            elapsed_s = time.monotonic() - t_start
             if elapsed_s >= record.timeout_s:
-                self._finish(
-                    record,
+                return (
                     "TIMEOUT",
                     f"timeout after {elapsed_s:.2f}s at {stage} step={cur_step}/{record.max_steps}",
                 )
-                return True
-            return False
+            return None
 
         try:
-            if _abort_if_canceled_or_timed_out("init"):
+            aborted = _check_abort("init")
+            if aborted is not None:
+                terminal_state, terminal_detail = aborted
                 return
+
+            # build_smoother 放在 try 内，确保构造异常也会进入 FAILED 并释放锁
+            smoother = self.adapter.build_smoother(self.config)
+
             if not self._custom_factories and hasattr(self.adapter, "run_live_if_needed"):
                 def _progress(msg: str) -> None:
                     with self._lock:
@@ -216,19 +360,40 @@ class VlaRunManager:
                     progress_cb=_progress,
                 )
                 if external_result is not None:
-                    ext_state, ext_detail = external_result
-                    self._finish(record, ext_state, ext_detail)
+                    terminal_state, terminal_detail = external_result
                     return
-            env = self._env_factory(self.config, record.execute)
-            env.connect()
-            if _abort_if_canceled_or_timed_out("post_connect"):
-                return
-            if record.execute and self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
-                env.guard_can_accept_motion()
-            if record.execute and hasattr(env, "check_cameras_healthy"):
-                env.check_cameras_healthy()
 
-            policy = self._policy_factory(self.config, record.prompt)
+            if strict_sdk_execute and not self.config.guard_motion_mode:
+                raise RuntimeError("实机执行模式（backend='sdk'）禁止关闭 guard_motion_mode")
+
+            validate_server_contract, check_start_joint_diff = _resolve_preflight_helpers(self.config.backend)
+
+            env = self._env_factory(self.config, record.execute)
+            if strict_sdk_execute:
+                self._assert_sdk_env_safety_interface(env)
+            env.connect()
+
+            aborted = _check_abort("post_connect")
+            if aborted is not None:
+                terminal_state, terminal_detail = aborted
+                return
+
+            if record.execute:
+                if strict_sdk_execute:
+                    env.guard_can_accept_motion()
+                    env.check_cameras_healthy()
+                else:
+                    if self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
+                        env.guard_can_accept_motion()
+                    if hasattr(env, "check_cameras_healthy"):
+                        env.check_cameras_healthy()
+
+            policy = _call_policy_factory(
+                self._policy_factory,
+                self.config,
+                record.prompt,
+                execute=record.execute,
+            )
             if (
                 hasattr(policy, "action_validator")
                 and getattr(policy, "action_validator", None) is None
@@ -237,131 +402,196 @@ class VlaRunManager:
                 policy.action_validator = lambda vec: env.validate_action(
                     split_bimanual_action(vec), action_mode=self.config.action_mode
                 )
-            if _abort_if_canceled_or_timed_out("post_policy_connect"):
+
+            aborted = _check_abort("post_policy_connect")
+            if aborted is not None:
+                terminal_state, terminal_detail = aborted
                 return
 
-            if record.execute and hasattr(policy, "get_server_metadata"):
-                meta = policy.get_server_metadata() or {}
-                srv_unit = meta.get("gripper_unit")
-                if srv_unit is not None and srv_unit != self.config.gripper_unit:
-                    raise ValueError(
-                        f"夹爪单位不匹配：服务端={srv_unit!r}，Skill 配置={self.config.gripper_unit!r}"
-                    )
+            if hasattr(policy, "get_server_metadata"):
+                meta = policy.get_server_metadata()
+                validate_server_contract(
+                    meta if isinstance(meta, dict) else {},
+                    execute=record.execute,
+                    gripper_unit=self.config.gripper_unit,
+                    action_dim=self.config.action_dim,
+                    action_mode=self.config.action_mode,
+                    observation_format=self.config.observation_format,
+                    chunk_size=self.config.chunk_size,
+                    prompt=record.prompt,
+                )
 
             obs = read_observation(env, include_camera=True)
             if record.execute:
-                if self.config.backend == "sdk":
+                if strict_sdk_execute:
                     missing_cams = [c for c in ("front", "left_wrist", "right_wrist") if f"{c}_color" not in obs]
                     if missing_cams:
                         raise RuntimeError(f"实机执行缺少必需相机画面 {missing_cams}，拒绝使能双臂")
+
                 pre_raw = predict_with_policy(policy, default_images(obs), default_state(obs))
+                aborted = _check_abort("post_preflight_infer")
+                if aborted is not None:
+                    terminal_state, terminal_detail = aborted
+                    return
+
                 pre_action = split_bimanual_action(pre_raw)
-                if hasattr(env, "validate_action"):
+                if strict_sdk_execute:
                     env.validate_action(pre_action, action_mode=self.config.action_mode)
+                elif hasattr(env, "validate_action"):
+                    env.validate_action(pre_action, action_mode=self.config.action_mode)
+
+                check_start_joint_diff(
+                    obs,
+                    pre_action,
+                    execute=True,
+                    action_mode=self.config.action_mode,
+                    max_start_joint_diff_rad=self.config.max_start_joint_diff_rad,
+                )
+
                 if hasattr(policy, "action_queue"):
                     policy.action_queue.clear()
                 if hasattr(policy, "_step_index"):
                     policy._step_index = 0
                 if hasattr(policy, "_next_prefetch_step"):
                     policy._next_prefetch_step = 0
-                if self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
+
+                if strict_sdk_execute:
                     env.guard_can_accept_motion()
-                if hasattr(env, "check_cameras_healthy"):
                     env.check_cameras_healthy()
-                with self._lock:
-                    if cancel_event.is_set() or (time.monotonic() - t_start) >= record.timeout_s:
-                        aborted = True
-                    else:
-                        aborted = False
-                        if hasattr(env, "enable_arms"):
-                            env.enable_arms()
-                            arms_enabled = True
-                if aborted:
-                    _abort_if_canceled_or_timed_out("pre_enable")
-                    return
-                obs = read_observation(env, include_camera=True)
-
-            previous_action: dict[str, np.ndarray | None] | None = None
-            step = 0
-
-            while step < record.max_steps:
-                if _abort_if_canceled_or_timed_out("loop", step):
-                    return
-
-                t0 = time.monotonic()
-                state = default_state(obs)
-                images = default_images(obs)
-                raw_action = predict_with_policy(policy, images, state)
-                if _abort_if_canceled_or_timed_out("post_infer", step):
-                    return
-                action = split_bimanual_action(raw_action)
-                if hasattr(env, "validate_action"):
-                    env.validate_action(action, action_mode=self.config.action_mode)
-                if smoother is not None:
-                    action = smoother.filter(action, obs, previous_action)
-                if record.execute:
+                else:
                     if self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
                         env.guard_can_accept_motion()
                     if hasattr(env, "check_cameras_healthy"):
                         env.check_cameras_healthy()
-                    with self._lock:
-                        if cancel_event.is_set() or (time.monotonic() - t_start) >= record.timeout_s:
-                            aborted_step = True
-                        else:
-                            aborted_step = False
-                            env.step(action, action_mode=self.config.action_mode, return_observation=False)
-                    if aborted_step:
-                        _abort_if_canceled_or_timed_out("pre_step", step)
+
+                aborted = _check_abort("pre_enable")
+                if aborted is not None:
+                    terminal_state, terminal_detail = aborted
+                    return
+
+                # 严禁在 self._lock 内执行阻塞硬件使能，避免阻塞 cancel() / get_status()
+                if strict_sdk_execute or hasattr(env, "enable_arms"):
+                    arms_enabled = True
+                    env.enable_arms()
+
+                aborted = _check_abort("post_enable")
+                if aborted is not None:
+                    terminal_state, terminal_detail = aborted
+                    return
+
+                obs = read_observation(env, include_camera=True)
+
+            previous_action: dict[str, np.ndarray | None] | None = None
+            step = 0
+            overrun_count = 0
+            next_tick = time.monotonic()
+
+            while step < record.max_steps:
+                aborted = _check_abort("loop", step)
+                if aborted is not None:
+                    terminal_state, terminal_detail = aborted
+                    return
+
+                if step > 0:
+                    need_cam = bool(policy.needs_images()) if hasattr(policy, "needs_images") else True
+                    if not need_cam and record.execute:
+                        if strict_sdk_execute:
+                            env.check_cameras_healthy()
+                        elif hasattr(env, "check_cameras_healthy"):
+                            env.check_cameras_healthy()
+                    obs = read_observation(env, include_camera=need_cam)
+
+                if record.execute:
+                    if strict_sdk_execute:
+                        env.guard_can_accept_motion()
+                    elif self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
+                        env.guard_can_accept_motion()
+
+                state = default_state(obs)
+                images = default_images(obs)
+                raw_action = predict_with_policy(policy, images, state)
+                aborted = _check_abort("post_infer", step)
+                if aborted is not None:
+                    terminal_state, terminal_detail = aborted
+                    return
+
+                action = split_bimanual_action(raw_action)
+                if strict_sdk_execute:
+                    env.validate_action(action, action_mode=self.config.action_mode)
+                elif hasattr(env, "validate_action"):
+                    env.validate_action(action, action_mode=self.config.action_mode)
+
+                if smoother is not None:
+                    action = smoother.filter(action, obs, previous_action)
+
+                if record.execute:
+                    if strict_sdk_execute:
+                        env.guard_can_accept_motion()
+                        env.check_cameras_healthy()
+                    else:
+                        if self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
+                            env.guard_can_accept_motion()
+                        if hasattr(env, "check_cameras_healthy"):
+                            env.check_cameras_healthy()
+
+                    aborted = _check_abort("pre_step", step)
+                    if aborted is not None:
+                        terminal_state, terminal_detail = aborted
                         return
+                    # 锁外下发硬件命令，确保 cancel() 可随时即时打断
+                    env.step(action, action_mode=self.config.action_mode, return_observation=False)
 
                 previous_action = action
                 step += 1
+
+                # 绝对时间锚点节拍控制（含观测与推理耗时，避免相对 sleep 掉频与超期追账）
+                next_tick += dt
+                now = time.monotonic()
+                sleep_s = next_tick - now
+                if sleep_s <= 0.0:
+                    overrun_count += 1
+                    next_tick = now
+
                 with self._lock:
                     record.steps_done = step
+                    record.overrun_count = overrun_count
                     record.detail = (
                         f"running step={step}/{record.max_steps} "
-                        f"elapsed={time.monotonic() - t_start:.2f}s "
+                        f"elapsed={now - t_start:.2f}s overruns={overrun_count} "
                         f"adapter={self.adapter.name} mode={self.config.policy_mode} execute={record.execute}"
                     )
 
-                sleep_s = dt - (time.monotonic() - t0)
-                if sleep_s > 0:
+                if step < record.max_steps and sleep_s > 0.0:
                     if cancel_event.wait(timeout=sleep_s):
-                        self._finish(
-                            record,
-                            "CANCELED",
-                            f"canceled cleanly at step={step}/{record.max_steps} ({time.monotonic() - t_start:.2f}s)",
+                        terminal_state = "CANCELED"
+                        terminal_detail = (
+                            f"canceled cleanly at step={step}/{record.max_steps} "
+                            f"({time.monotonic() - t_start:.2f}s)"
                         )
                         return
 
-                if step < record.max_steps:
-                    need_cam = bool(policy.needs_images()) if hasattr(policy, "needs_images") else True
-                    obs = read_observation(env, include_camera=need_cam)
-
             total_s = time.monotonic() - t_start
             avg_hz = step / total_s if total_s > 0 else 0.0
-            self._finish(
-                record,
-                "SUCCEEDED",
-                (
-                    f"completed {step}/{record.max_steps} steps in {total_s:.2f}s "
-                    f"({avg_hz:.1f} Hz, adapter={self.adapter.name}, "
-                    f"mode={self.config.policy_mode}, backend={self.config.backend}, execute={record.execute})"
-                ),
+            terminal_state = "SUCCEEDED"
+            terminal_detail = (
+                f"completed {step}/{record.max_steps} steps in {total_s:.2f}s "
+                f"({avg_hz:.1f} Hz, overruns={overrun_count}, adapter={self.adapter.name}, "
+                f"mode={self.config.policy_mode}, backend={self.config.backend}, execute={record.execute})"
             )
         except Exception as exc:  # noqa: BLE001
             log.exception("[vla] run %s failed", record.run_id)
-            self._finish(
-                record,
-                "FAILED",
-                f"error at step={record.steps_done}/{record.max_steps}: {exc}",
-            )
+            terminal_state = "FAILED"
+            terminal_detail = f"error at step={record.steps_done}/{record.max_steps}: {exc}"
         finally:
+            # 严格先安全停机与关闭硬件/连接，最后才发布终态并释放硬件占用锁
             if env is not None and arms_enabled and hasattr(env, "safe_stop"):
                 try:
                     env.safe_stop()
-                except Exception:  # noqa: BLE001
+                except Exception as stop_exc:  # noqa: BLE001
                     log.exception("[vla] env.safe_stop failed")
+                    if terminal_state == "SUCCEEDED":
+                        terminal_state = "FAILED"
+                    terminal_detail = f"{terminal_detail}; safe_stop error: {stop_exc}"
             if policy is not None and hasattr(policy, "close"):
                 try:
                     policy.close()
@@ -372,4 +602,4 @@ class VlaRunManager:
                     env.close()
                 except Exception:  # noqa: BLE001
                     log.exception("[vla] env.close failed")
-            self._release_active(record.run_id)
+            self._finish_and_release(record, terminal_state, terminal_detail)

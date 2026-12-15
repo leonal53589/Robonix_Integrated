@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import socket
@@ -14,6 +15,9 @@ VALID_ADAPTERS = ("auto", "mock", "partner_b_linux_apxinf", "partner_a_win_act")
 VALID_POLICY_MODES = ("mock", "openpi", "act")
 VALID_ACTION_MODES = ("absolute_joint", "absolute_eef", "smooth_eef", "delta_eef")
 VALID_BACKENDS = ("mock", "sdk", "windows_can")
+VALID_CAMERA_BACKENDS = ("mock", "realsense", "opencv")
+VALID_GRIPPER_UNITS = ("meter", "norm")
+VALID_OBSERVATION_FORMATS = ("aloha", "piperx")
 
 ADAPTER_ALIASES = {
     "": "auto",
@@ -51,10 +55,12 @@ TOOLKIT_ROOT = SONGLING_ROOT / "data-collecting"
 
 def ensure_songling_paths() -> None:
     """Inject SongLing_Arm SDK paths lazily without shadowing Robonix core packages."""
+    # 单一 piper_sdk 优先级：优先使用 SongLing_Arm 内置版本（含 msg_v3），仅在其不存在时回退主仓 modules/piper_sdk
+    songling_piper_sdk = SONGLING_ROOT / "piper_sdk"
+    piper_sdk_dir = songling_piper_sdk if songling_piper_sdk.is_dir() else (ROBONIX_ROOT / "modules" / "piper_sdk")
     candidates = (
         SONGLING_ROOT / "vla" / "packages" / "openpi-client" / "src",
-        SONGLING_ROOT / "piper_sdk",
-        ROBONIX_ROOT / "modules" / "piper_sdk",
+        piper_sdk_dir,
         TOOLKIT_ROOT,
         SONGLING_ROOT,
     )
@@ -87,14 +93,14 @@ def _as_bool(value: Any, default: bool = False) -> bool:
         return default
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
+    if isinstance(value, int) and value in (0, 1):
         return bool(value)
     text = str(value).strip().lower()
     if text in ("1", "true", "yes", "on"):
         return True
     if text in ("0", "false", "no", "off"):
         return False
-    return default
+    raise ValueError(f"非法布尔配置值: {value!r}")
 
 
 def _as_int(value: Any, default: int) -> int:
@@ -152,10 +158,11 @@ class VlaSkillConfig:
     image_resize: int = 224
     action_dim: int = 14
     chunk_size: int = 50
-    exec_chunk_size: int = 15
+    exec_chunk_size: int = 25
     async_prefetch: bool = True
-    prefetch_lead_steps: int = 6
+    prefetch_lead_steps: int = 18
     chunk_blend_steps: int = 4
+    infer_timeout_s: float = 5.0
 
     # Hardware environment configuration (default mock + dry-run for safety)
     env_config_path: str = field(
@@ -178,10 +185,63 @@ class VlaSkillConfig:
     allow_execute: bool = False
     default_execute: bool = False
     guard_motion_mode: bool = True
+    max_start_joint_diff_rad: float = 0.5
     smooth_actions: bool = True
     lowpass_alpha: float = 0.8
     max_joint_delta_rad: float = 0.08
     max_gripper_delta: float = 0.025
+
+    def __post_init__(self) -> None:
+        if self.adapter not in VALID_ADAPTERS:
+            raise ValueError(f"不支持的 adapter={self.adapter!r}，可选 {VALID_ADAPTERS}")
+        if self.policy_mode not in VALID_POLICY_MODES:
+            raise ValueError(f"不支持的 policy_mode={self.policy_mode!r}，可选 {VALID_POLICY_MODES}")
+        if self.backend not in VALID_BACKENDS:
+            raise ValueError(f"不支持的 backend={self.backend!r}，可选 {VALID_BACKENDS}")
+        if self.camera_backend not in VALID_CAMERA_BACKENDS:
+            raise ValueError(f"不支持的 camera_backend={self.camera_backend!r}，可选 {VALID_CAMERA_BACKENDS}")
+        if self.action_mode not in VALID_ACTION_MODES:
+            raise ValueError(f"不支持的 action_mode={self.action_mode!r}，可选 {VALID_ACTION_MODES}")
+        if self.gripper_unit not in VALID_GRIPPER_UNITS:
+            raise ValueError(f"不支持的 gripper_unit={self.gripper_unit!r}，可选 {VALID_GRIPPER_UNITS}")
+        if self.observation_format not in VALID_OBSERVATION_FORMATS:
+            raise ValueError(
+                f"不支持的 observation_format={self.observation_format!r}，可选 {VALID_OBSERVATION_FORMATS}"
+            )
+        if not (1 <= int(self.speed_ratio) <= 100):
+            raise ValueError(f"speed_ratio 必须在 [1, 100] 范围内，当前为 {self.speed_ratio!r}")
+        if not math.isfinite(self.hz) or self.hz <= 0.0:
+            raise ValueError(f"hz 必须为正有限数，当前为 {self.hz!r}")
+        if not math.isfinite(self.infer_timeout_s) or self.infer_timeout_s <= 0.0:
+            raise ValueError(f"infer_timeout_s 必须为正有限数，当前为 {self.infer_timeout_s!r}")
+        if not math.isfinite(self.max_start_joint_diff_rad) or self.max_start_joint_diff_rad < 0.0:
+            raise ValueError(
+                f"max_start_joint_diff_rad 必须为非负有限数，当前为 {self.max_start_joint_diff_rad!r}"
+            )
+        if int(self.action_dim) < 14:
+            raise ValueError(f"action_dim 至少为 14，当前为 {self.action_dim!r}")
+        if int(self.chunk_size) < 1 or int(self.exec_chunk_size) < 1:
+            raise ValueError(
+                f"chunk_size({self.chunk_size}) 与 exec_chunk_size({self.exec_chunk_size}) 必须 >= 1"
+            )
+        if int(self.exec_chunk_size) > int(self.chunk_size):
+            raise ValueError(
+                f"exec_chunk_size({self.exec_chunk_size}) 不能大于 chunk_size({self.chunk_size})"
+            )
+        if int(self.prefetch_lead_steps) < 0 or int(self.chunk_blend_steps) < 0:
+            raise ValueError("prefetch_lead_steps 与 chunk_blend_steps 不能为负数")
+        if self.adapter == "partner_b_linux_apxinf" and (
+            self.backend == "windows_can" or self.policy_mode == "act"
+        ):
+            raise ValueError(
+                f"partner_b_linux_apxinf 不支持组合 backend={self.backend!r}, policy_mode={self.policy_mode!r}"
+            )
+        if self.adapter == "partner_a_win_act" and self.backend == "sdk":
+            raise ValueError("partner_a_win_act 不支持 Linux SocketCAN backend='sdk'")
+        if self.adapter == "mock" and (self.backend != "mock" or self.policy_mode != "mock"):
+            raise ValueError(
+                f"mock adapter 仅允许 backend='mock' 且 policy_mode='mock'，当前为 backend={self.backend!r}, policy_mode={self.policy_mode!r}"
+            )
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None = None) -> "VlaSkillConfig":
@@ -226,6 +286,7 @@ class VlaSkillConfig:
         )
         default_port = 8002 if (adapter == "partner_a_win_act" or policy_mode == "act") else 8000
         env_port = os.environ.get("ROBONIX_VLA_PORT", os.environ.get("PIPER_VLA_PORT", str(default_port)))
+        env_speed = os.environ.get("ROBONIX_VLA_SPEED_RATIO", os.environ.get("PIPER_VLA_SPEED_RATIO", "100"))
 
         raw_channels = cfg.get("win_can_channels") or cfg.get("can_channels") or []
         win_can_channels = [str(ch).strip() for ch in raw_channels if str(ch).strip()]
@@ -238,14 +299,15 @@ class VlaSkillConfig:
                 os.environ.get("ROBONIX_VLA_HOST", os.environ.get("PIPER_VLA_HOST", "127.0.0.1")),
             ),
             policy_port=_as_int(cfg.get("policy_port"), int(env_port)),
-            observation_format=_as_str(cfg.get("observation_format"), "aloha"),
+            observation_format=_as_str(cfg.get("observation_format"), "aloha").lower(),
             image_resize=_as_int(cfg.get("image_resize"), 224),
             action_dim=_as_int(cfg.get("action_dim"), 14),
             chunk_size=_as_int(cfg.get("chunk_size"), 50),
-            exec_chunk_size=_as_int(cfg.get("exec_chunk_size"), 15),
+            exec_chunk_size=_as_int(cfg.get("exec_chunk_size"), 25),
             async_prefetch=_as_bool(cfg.get("async_prefetch"), True),
-            prefetch_lead_steps=_as_int(cfg.get("prefetch_lead_steps"), 6),
+            prefetch_lead_steps=_as_int(cfg.get("prefetch_lead_steps"), 18),
             chunk_blend_steps=_as_int(cfg.get("chunk_blend_steps"), 4),
+            infer_timeout_s=_as_float(cfg.get("infer_timeout_s"), 5.0),
             env_config_path=_resolve_repo_path(
                 _as_str(cfg.get("env_config_path"), str(TOOLKIT_ROOT / "configs" / "dual_piperx.yaml"))
             ),
@@ -270,14 +332,15 @@ class VlaSkillConfig:
             ),
             win_can_channels=win_can_channels,
             gripper_unit=gripper_unit,
-            speed_ratio=_as_int(cfg.get("speed_ratio"), 100),
+            speed_ratio=_as_int(cfg.get("speed_ratio"), int(env_speed)),
             action_mode=action_mode,
-            hz=max(1.0, _as_float(cfg.get("hz"), 30.0)),
+            hz=_as_float(cfg.get("hz"), 30.0),
             default_max_steps=max(1, _as_int(cfg.get("default_max_steps"), 60)),
             default_timeout_s=max(1.0, _as_float(cfg.get("default_timeout_s"), 30.0)),
             allow_execute=_as_bool(cfg.get("allow_execute"), env_allow),
             default_execute=_as_bool(cfg.get("default_execute"), False),
             guard_motion_mode=_as_bool(cfg.get("guard_motion_mode"), True),
+            max_start_joint_diff_rad=_as_float(cfg.get("max_start_joint_diff_rad"), 0.5),
             smooth_actions=_as_bool(cfg.get("smooth_actions"), True),
             lowpass_alpha=_as_float(cfg.get("lowpass_alpha"), 0.8),
             max_joint_delta_rad=_as_float(cfg.get("max_joint_delta_rad"), 0.08),

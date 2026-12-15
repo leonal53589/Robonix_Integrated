@@ -26,23 +26,28 @@ class PolicyBackendAdapter(Protocol):
 def split_bimanual_action(action_vec: np.ndarray) -> dict[str, np.ndarray]:
     vec = np.asarray(action_vec, dtype=np.float32).reshape(-1)
     if vec.shape[0] < 14:
-        padded = np.zeros((14,), dtype=np.float32)
-        padded[: vec.shape[0]] = vec
-        vec = padded
+        raise ValueError(f"Policy action must have at least 14 values, got {vec.shape[0]}")
     return {"left": vec[:7].copy(), "right": vec[7:14].copy()}
 
 
 def default_state(obs: dict[str, Any]) -> np.ndarray:
-    left = np.asarray(obs.get("left_joint_pos", np.zeros((7,), dtype=np.float32)), dtype=np.float32)
-    right = np.asarray(obs.get("right_joint_pos", np.zeros((7,), dtype=np.float32)), dtype=np.float32)
-    return np.concatenate([left[:7], right[:7]], axis=0).astype(np.float32)
+    parts: list[np.ndarray] = []
+    for key in ("left_joint_pos", "right_joint_pos"):
+        if key not in obs or obs[key] is None:
+            raise ValueError(f"Observation missing required state key: {key}")
+        arr = np.asarray(obs[key], dtype=np.float32).reshape(-1)
+        if arr.shape[0] < 7:
+            raise ValueError(f"Observation {key} must have at least 7 values, got {arr.shape[0]}")
+        parts.append(arr[:7])
+    return np.concatenate(parts, axis=0).astype(np.float32)
 
 
 def default_images(obs: dict[str, Any]) -> dict[str, np.ndarray]:
+    """Extract camera images using canonical OpenPI/APXinf view names (without `_color`)."""
     return {
-        key: np.asarray(obs[key])
-        for key in ("front_color", "left_wrist_color", "right_wrist_color")
-        if key in obs
+        cam: np.asarray(obs[f"{cam}_color"])
+        for cam in ("front", "left_wrist", "right_wrist")
+        if f"{cam}_color" in obs
     }
 
 
@@ -55,7 +60,7 @@ def predict_with_policy(policy: Any, images: dict[str, np.ndarray], state: np.nd
 
 
 class FallbackActionSmoother:
-    """Zero-dependency delta-clamped low-pass smoother used when piperx_toolkit is absent."""
+    """Zero-dependency delta-clamped low-pass smoother used only for mock/offline runs."""
 
     def __init__(
         self,
@@ -63,7 +68,7 @@ class FallbackActionSmoother:
         max_joint_delta_rad: float = 0.08,
         max_gripper_delta: float = 0.025,
         gripper_min: float = 0.0,
-        gripper_max: float = 0.08,
+        gripper_max: float = 0.07,
         lowpass_alpha: float = 0.8,
     ) -> None:
         self.max_joint_delta_rad = max(0.001, float(max_joint_delta_rad))
@@ -80,16 +85,35 @@ class FallbackActionSmoother:
     ) -> dict[str, np.ndarray]:
         out: dict[str, np.ndarray] = {}
         for side in ("left", "right"):
-            target = np.asarray(action[side], dtype=np.float32).copy()
-            prev = (previous_action or {}).get(side)
-            if prev is None:
-                prev = np.asarray(obs.get(f"{side}_joint_pos", target), dtype=np.float32)
-            else:
-                prev = np.asarray(prev, dtype=np.float32)
-            joint_delta = np.clip(target[:6] - prev[:6], -self.max_joint_delta_rad, self.max_joint_delta_rad)
-            grip_delta = np.clip(target[6] - prev[6], -self.max_gripper_delta, self.max_gripper_delta)
-            bounded = np.empty_like(target)
-            bounded[:6] = prev[:6] + joint_delta
-            bounded[6] = np.clip(prev[6] + grip_delta, self.gripper_min, self.gripper_max)
-            out[side] = self.lowpass_alpha * bounded + (1.0 - self.lowpass_alpha) * prev
+            target = np.asarray(action[side], dtype=np.float32).reshape(-1).copy()
+            current_raw = obs.get(f"{side}_joint_pos")
+            prev_raw = (previous_action or {}).get(side)
+            current = (
+                np.asarray(current_raw, dtype=np.float32).reshape(-1)
+                if current_raw is not None
+                else (
+                    np.asarray(prev_raw, dtype=np.float32).reshape(-1)
+                    if prev_raw is not None
+                    else target
+                )
+            )
+            # 先对 6 个关节执行 EMA，再相对当前实测关节执行硬步长限幅，确保绝不突破 max_joint_delta_rad；
+            # 夹爪不经过 EMA，仅做独立速率与物理行程 [gripper_min, gripper_max] 限幅。
+            if prev_raw is not None and 0.0 < self.lowpass_alpha < 1.0:
+                prev_arr = np.asarray(prev_raw, dtype=np.float32).reshape(-1)
+                target[:6] = (
+                    self.lowpass_alpha * target[:6] + (1.0 - self.lowpass_alpha) * prev_arr[:6]
+                ).astype(np.float32)
+            joint_delta = np.clip(
+                target[:6] - current[:6],
+                -self.max_joint_delta_rad,
+                self.max_joint_delta_rad,
+            )
+            target[:6] = (current[:6] + joint_delta).astype(np.float32)
+            clipped_grip = float(np.clip(target[6], self.gripper_min, self.gripper_max))
+            grip_delta = float(
+                np.clip(clipped_grip - current[6], -self.max_gripper_delta, self.max_gripper_delta)
+            )
+            target[6] = float(np.clip(current[6] + grip_delta, self.gripper_min, self.gripper_max))
+            out[side] = target
         return out

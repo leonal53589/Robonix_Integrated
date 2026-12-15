@@ -107,6 +107,6 @@ class MockVlaAdapter:
             max_joint_delta_rad=config.max_joint_delta_rad,
             max_gripper_delta=config.max_gripper_delta,
             gripper_min=0.0,
-            gripper_max=0.08 if config.gripper_unit == "meter" else 1.0,
+            gripper_max=0.07 if config.gripper_unit == "meter" else 1.0,
             lowpass_alpha=config.lowpass_alpha,
         )

@@ -26,7 +26,12 @@ if [[ -z "$ROBONIX_API_PATH" ]]; then
     fi
 fi
 
+PIPER_SDK_PATH="$SDK_ROOT/piper_sdk"
+if [[ ! -d "$PIPER_SDK_PATH" ]]; then
+    PIPER_SDK_PATH="$ROBONIX_ROOT/modules/piper_sdk"
+fi
+
 cd "$PKG_ROOT"
-export PYTHONPATH="$ROBONIX_API_PATH:$PKG_ROOT:$PKG_ROOT/rbnx-build/codegen/proto_gen:$PKG_ROOT/rbnx-build/codegen/robonix_mcp_types:$SDK_ROOT/data-collecting:$SDK_ROOT/vla/packages/openpi-client/src:$SDK_ROOT/piper_sdk:$ROBONIX_ROOT/modules/piper_sdk:$SDK_ROOT:${PYTHONPATH:-}"
+export PYTHONPATH="$ROBONIX_API_PATH:$PKG_ROOT:$PKG_ROOT/rbnx-build/codegen/proto_gen:$PKG_ROOT/rbnx-build/codegen/robonix_mcp_types:$SDK_ROOT/data-collecting:$SDK_ROOT/vla/packages/openpi-client/src:$PIPER_SDK_PATH:$SDK_ROOT:${PYTHONPATH:-}"
 
 exec "$PYTHON_BIN" -m vla_skill.driver

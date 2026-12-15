@@ -17,13 +17,21 @@ skill_config:
     policy_mode: "${PIPER_VLA_POLICY_MODE:-openpi}"
     policy_host: "${PIPER_VLA_HOST:-127.0.0.1}"
     policy_port: "${PIPER_VLA_PORT:-8000}"
+    observation_format: aloha
     backend: "${PIPER_VLA_BACKEND:-sdk}"
     camera_backend: "${PIPER_VLA_CAMERA_BACKEND:-realsense}"
     left_can: "${PIPER_VLA_LEFT_CAN:-}"
     right_can: "${PIPER_VLA_RIGHT_CAN:-}"
-    desktop_config_path: "${PIPER_VLA_DESKTOP_CONFIG:-}"
+    desktop_config_path: "${PIPER_VLA_DESKTOP_CONFIG:-modules/SongLing_Arm/.work/data-collecting/desktop.json}"
     gripper_unit: meter
     hz: 30.0
+    chunk_size: 50
+    exec_chunk_size: 25
+    prefetch_lead_steps: 18
+    chunk_blend_steps: 4
+    speed_ratio: "${PIPER_VLA_SPEED_RATIO:-40}"
+    max_start_joint_diff_rad: 0.5
+    infer_timeout_s: 5.0
     allow_execute: "${PIPER_VLA_ALLOW_EXECUTE:-false}"
     default_execute: false
   peer_comm:
@@ -43,7 +51,13 @@ managed_services:
   apxinf_policy_server:
     description: "Partner B APXinf/OpenPI WebSocket server (port 8000)"
     cwd: modules/SongLing_Arm/vla
-    argv: [python3, scripts/serve_policy_apxinf.py]
+    argv:
+      - "${APXINF_PYTHON:-../third_party/APXinf-robo/.venv/bin/python}"
+      - scripts/serve_policy_apxinf.py
+      - --model-dir
+      - "${APXINF_MODEL_DIR:-checkpoints/plate_transfer_v1_full_step4999_bf16}"
+      - --port
+      - "8000"
     endpoint: ws://127.0.0.1:8000
     auto_start: false
 
