@@ -46,6 +46,7 @@ def _fallback_validate_server_contract(
     observation_format: str,
     chunk_size: int,
     prompt: str = "",
+    strict_contract: bool = False,
 ) -> None:
     if not metadata:
         if execute:
@@ -65,25 +66,42 @@ def _fallback_validate_server_contract(
     if server_joint_unit is not None and server_joint_unit != "radian":
         raise ValueError(f"关节单位不匹配：期望 'radian'，服务端声明为 {server_joint_unit!r}")
     server_action_dim = metadata.get("action_dim")
-    if isinstance(server_action_dim, int) and server_action_dim > 0 and server_action_dim != action_dim:
-        raise ValueError(
-            f"动作维度不匹配：服务端声明 action_dim={server_action_dim}，当前配置为 {action_dim}"
-        )
+    if server_action_dim is not None:
+        if isinstance(server_action_dim, bool) or not isinstance(server_action_dim, int) or server_action_dim <= 0:
+            raise ValueError(f"服务端声明了非法的 action_dim={server_action_dim!r}")
+        if server_action_dim != action_dim:
+            raise ValueError(
+                f"动作维度不匹配：服务端声明 action_dim={server_action_dim}，当前配置为 {action_dim}"
+            )
     server_mode = metadata.get("action_mode")
-    if isinstance(server_mode, str) and server_mode and server_mode != action_mode:
-        raise ValueError(
-            f"动作模式不匹配：服务端声明 action_mode={server_mode!r}，当前配置为 {action_mode!r}"
-        )
+    if server_mode is not None:
+        if not isinstance(server_mode, str) or not server_mode:
+            raise ValueError(f"服务端声明了非法的 action_mode={server_mode!r}")
+        if server_mode != action_mode:
+            raise ValueError(
+                f"动作模式不匹配：服务端声明 action_mode={server_mode!r}，当前配置为 {action_mode!r}"
+            )
     server_obs_fmt = metadata.get("observation_format")
-    if isinstance(server_obs_fmt, str) and server_obs_fmt and server_obs_fmt != observation_format:
-        raise ValueError(
-            f"观测格式不匹配：服务端要求 observation_format={server_obs_fmt!r}，当前配置为 {observation_format!r}"
-        )
+    if server_obs_fmt is not None:
+        if not isinstance(server_obs_fmt, str) or not server_obs_fmt:
+            raise ValueError(f"服务端声明了非法的 observation_format={server_obs_fmt!r}")
+        if server_obs_fmt != observation_format:
+            raise ValueError(
+                f"观测格式不匹配：服务端要求 observation_format={server_obs_fmt!r}，当前配置为 {observation_format!r}"
+            )
     server_horizon = metadata.get("action_horizon")
-    if isinstance(server_horizon, int) and server_horizon > 0 and chunk_size > server_horizon:
-        raise ValueError(
-            f"chunk_size ({chunk_size}) 超过服务端模型 action_horizon ({server_horizon})"
-        )
+    if server_horizon is not None:
+        if isinstance(server_horizon, bool) or not isinstance(server_horizon, int) or server_horizon <= 0:
+            raise ValueError(f"服务端声明了非法的 action_horizon={server_horizon!r}")
+        if chunk_size > server_horizon:
+            raise ValueError(
+                f"chunk_size ({chunk_size}) 超过服务端模型 action_horizon ({server_horizon})"
+            )
+    if execute and strict_contract:
+        required_keys = ("gripper_unit", "joint_unit", "action_dim", "action_mode", "observation_format", "action_horizon")
+        missing = [k for k in required_keys if metadata.get(k) is None]
+        if missing:
+            raise ValueError(f"实机严格契约校验失败：服务端 metadata 缺少必需字段 {missing}，拒绝启动")
     if metadata.get("engine") == "apxinf":
         if not str(prompt or "").strip() and not bool(metadata.get("has_default_prompt")):
             raise ValueError("APXinf 服务端未配置 --default-prompt 且客户端 prompt 为空")
@@ -120,25 +138,25 @@ def _fallback_check_start_joint_diff(
 
 
 def _resolve_preflight_helpers(backend: str):
-    """优先加载 SongLing_Arm 共享 preflight 真源；实机模式下缺失则拒绝启动。"""
+    """优先加载 SongLing_Arm 共享 preflight 与微步插值真源；实机模式下缺失则拒绝启动。"""
     try:
         ensure_songling_paths()
-        from piperx_toolkit.deploy.policy_runner import execute_action_with_interpolation
+        from piperx_toolkit.deploy.policy_runner import execute_action_with_interpolation_ex
         from piperx_toolkit.deploy.preflight import (
             check_start_joint_diff,
             validate_server_contract,
         )
 
-        return validate_server_contract, check_start_joint_diff, execute_action_with_interpolation
+        return validate_server_contract, check_start_joint_diff, execute_action_with_interpolation_ex
     except ImportError as exc:
         if backend == "sdk":
             raise RuntimeError(
                 f"实机模式（backend='sdk'）无法加载共享安全检查模块 piperx_toolkit.deploy.preflight: {exc}"
             ) from exc
-        return _fallback_validate_server_contract, _fallback_check_start_joint_diff, _fallback_execute_with_interpolation
+        return _fallback_validate_server_contract, _fallback_check_start_joint_diff, _fallback_execute_with_interpolation_ex
 
 
-def _fallback_execute_with_interpolation(
+def _fallback_execute_with_interpolation_ex(
     env: Any,
     action: dict[str, np.ndarray | None],
     *,
@@ -147,52 +165,31 @@ def _fallback_execute_with_interpolation(
     action_mode: str,
     step_dt: float,
     interp_substeps: int = 1,
+    cancel_check_fn: Callable[[], bool] | None = None,
     cancel_wait_fn: Callable[[float], bool] | None = None,
+    pre_substep_guard: Callable[[], None] | None = None,
     step_deadline: float | None = None,
-) -> bool:
-    substeps = int(interp_substeps)
-    if substeps <= 1 or action_mode != "absolute_joint":
-        env.step(action, action_mode=action_mode, return_observation=False)
-        return True
-    t0 = time.monotonic()
-    budget = min(float(step_dt), max(0.0, float(step_deadline) - t0)) if step_deadline is not None else max(0.0, float(step_dt))
-    if budget < 0.004:
-        env.step(action, action_mode=action_mode, return_observation=False)
-        return True
-    starts: dict[str, np.ndarray | None] = {"left": None, "right": None}
-    targets: dict[str, np.ndarray | None] = {"left": None, "right": None}
-    for side in ("left", "right"):
-        tgt = action.get(side)
-        if tgt is None:
-            continue
-        tgt_arr = np.asarray(tgt, dtype=np.float32).reshape(-1)
-        targets[side] = tgt_arr
-        prev_val = previous_action.get(side) if previous_action is not None else None
-        if prev_val is not None:
-            starts[side] = np.asarray(prev_val, dtype=np.float32).reshape(-1)
-        elif f"{side}_joint_pos" in obs and obs[f"{side}_joint_pos"] is not None:
-            starts[side] = np.asarray(obs[f"{side}_joint_pos"], dtype=np.float32).reshape(-1)
-        else:
-            starts[side] = tgt_arr
-    sub_dt = budget / float(substeps)
-    for k in range(1, substeps + 1):
-        frac = float(k) / float(substeps)
-        frame: dict[str, np.ndarray | None] = {"left": None, "right": None}
-        for side in ("left", "right"):
-            tgt_arr = targets[side]
-            if tgt_arr is None:
-                continue
-            frame[side] = tgt_arr.copy() if k == substeps else (starts[side] + frac * (tgt_arr - starts[side])).astype(np.float32)  # type: ignore[operator]
-        env.step(frame, action_mode=action_mode, return_observation=False)
-        if k < substeps:
-            wait_s = (t0 + k * sub_dt) - time.monotonic()
-            if wait_s > 0.0:
-                if cancel_wait_fn is not None:
-                    if cancel_wait_fn(wait_s):
-                        return False
-                else:
-                    time.sleep(wait_s)
-    return True
+    task_deadline: float | None = None,
+    max_joint_delta_rad: float | None = None,
+    max_gripper_delta: float | None = None,
+    gripper_min: float = 0.0,
+    gripper_max: float | None = None,
+) -> str:
+    """无 piperx_toolkit 的离线 mock 回退执行器（保持与共享真源一致的取消/超时/守卫语义）。"""
+    del obs, previous_action, step_dt, interp_substeps, cancel_wait_fn, step_deadline
+    del max_joint_delta_rad, max_gripper_delta, gripper_min, gripper_max
+    if cancel_check_fn is not None and cancel_check_fn():
+        return "canceled"
+    if task_deadline is not None and time.monotonic() >= float(task_deadline):
+        return "timeout"
+    if pre_substep_guard is not None:
+        pre_substep_guard()
+    env.step(action, action_mode=action_mode, return_observation=False)
+    if cancel_check_fn is not None and cancel_check_fn():
+        return "canceled"
+    if task_deadline is not None and time.monotonic() >= float(task_deadline):
+        return "timeout"
+    return "completed"
 
 
 def _call_policy_factory(
@@ -468,6 +465,9 @@ class VlaRunManager:
                 terminal_state, terminal_detail = aborted
                 return
 
+            if strict_sdk_execute and not callable(getattr(policy, "get_server_metadata", None)):
+                raise RuntimeError("实机执行模式下策略对象缺少 get_server_metadata()，无法校验服务端契约，拒绝启动")
+
             if hasattr(policy, "get_server_metadata"):
                 meta = policy.get_server_metadata()
                 validate_server_contract(
@@ -479,6 +479,7 @@ class VlaRunManager:
                     observation_format=self.config.observation_format,
                     chunk_size=self.config.chunk_size,
                     prompt=record.prompt,
+                    strict_contract=strict_sdk_execute,
                 )
 
             obs = read_observation(env, include_camera=True)
@@ -545,6 +546,17 @@ class VlaRunManager:
             step = 0
             overrun_count = 0
             next_tick = time.monotonic()
+            task_deadline = t_start + float(record.timeout_s)
+
+            def _guard_substep() -> None:
+                if strict_sdk_execute:
+                    env.guard_can_accept_motion()
+                    env.check_cameras_healthy()
+                else:
+                    if self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
+                        env.guard_can_accept_motion()
+                    if hasattr(env, "check_cameras_healthy"):
+                        env.check_cameras_healthy()
 
             while step < record.max_steps:
                 aborted = _check_abort("loop", step)
@@ -581,26 +593,27 @@ class VlaRunManager:
                 elif hasattr(env, "validate_action"):
                     env.validate_action(action, action_mode=self.config.action_mode)
 
+                # 正式第 0 步在平滑前复检首步位姿偏差，封堵预检清队列后的二次推理跳变
+                if record.execute and step == 0:
+                    check_start_joint_diff(
+                        obs,
+                        action,
+                        execute=True,
+                        action_mode=self.config.action_mode,
+                        max_start_joint_diff_rad=self.config.max_start_joint_diff_rad,
+                    )
+
                 if smoother is not None:
                     action = smoother.filter(action, obs, previous_action)
 
                 step_deadline = next_tick + dt
                 if record.execute:
-                    if strict_sdk_execute:
-                        env.guard_can_accept_motion()
-                        env.check_cameras_healthy()
-                    else:
-                        if self.config.guard_motion_mode and hasattr(env, "guard_can_accept_motion"):
-                            env.guard_can_accept_motion()
-                        if hasattr(env, "check_cameras_healthy"):
-                            env.check_cameras_healthy()
-
                     aborted = _check_abort("pre_step", step)
                     if aborted is not None:
                         terminal_state, terminal_detail = aborted
                         return
-                    # 锁外下发硬件命令（支持零相位同步微步插值），确保 cancel() 可随时即时打断
-                    finished_step = execute_with_interp(
+                    # 锁外下发硬件命令（支持拍内 14 维同步线性微步插值与每微步取消/超时/模式守卫）
+                    substep_status = execute_with_interp(
                         env,
                         action,
                         obs=obs,
@@ -608,14 +621,28 @@ class VlaRunManager:
                         action_mode=self.config.action_mode,
                         step_dt=dt,
                         interp_substeps=self.config.interp_substeps,
+                        cancel_check_fn=cancel_event.is_set,
                         cancel_wait_fn=cancel_event.wait,
+                        pre_substep_guard=_guard_substep,
                         step_deadline=step_deadline,
+                        task_deadline=task_deadline,
+                        max_joint_delta_rad=getattr(smoother, "max_joint_delta_rad", None) if smoother is not None else None,
+                        max_gripper_delta=getattr(smoother, "max_gripper_delta", None) if smoother is not None else None,
+                        gripper_min=getattr(smoother, "gripper_min", 0.0) if smoother is not None else 0.0,
+                        gripper_max=getattr(smoother, "gripper_max", None) if smoother is not None else None,
                     )
-                    if not finished_step:
+                    if substep_status == "canceled":
                         terminal_state = "CANCELED"
                         terminal_detail = (
                             f"canceled cleanly during substep interpolation at step={step}/{record.max_steps} "
                             f"({time.monotonic() - t_start:.2f}s)"
+                        )
+                        return
+                    if substep_status == "timeout":
+                        terminal_state = "TIMEOUT"
+                        terminal_detail = (
+                            f"timeout after {time.monotonic() - t_start:.2f}s during substep interpolation "
+                            f"at step={step}/{record.max_steps}"
                         )
                         return
 
@@ -640,13 +667,26 @@ class VlaRunManager:
                     )
 
                 if step < record.max_steps and sleep_s > 0.0:
-                    if cancel_event.wait(timeout=sleep_s):
+                    rem_task = task_deadline - time.monotonic()
+                    if rem_task <= 0.0:
+                        terminal_state = "TIMEOUT"
+                        terminal_detail = (
+                            f"timeout after {time.monotonic() - t_start:.2f}s at sleep step={step}/{record.max_steps}"
+                        )
+                        return
+                    if cancel_event.wait(timeout=min(sleep_s, rem_task)):
                         terminal_state = "CANCELED"
                         terminal_detail = (
                             f"canceled cleanly at step={step}/{record.max_steps} "
                             f"({time.monotonic() - t_start:.2f}s)"
                         )
                         return
+
+            # 尾步结束后复查取消或超时，防止最后一步期间到达的取消/超时误报 SUCCEEDED
+            aborted = _check_abort("post_loop", step)
+            if aborted is not None:
+                terminal_state, terminal_detail = aborted
+                return
 
             total_s = time.monotonic() - t_start
             avg_hz = step / total_s if total_s > 0 else 0.0
@@ -664,7 +704,11 @@ class VlaRunManager:
             # 严格先安全停机与关闭硬件/连接，最后才发布终态并释放硬件占用锁
             if env is not None and arms_enabled and hasattr(env, "safe_stop"):
                 try:
-                    env.safe_stop()
+                    stop_ok = env.safe_stop()
+                    if stop_ok is False:
+                        if terminal_state == "SUCCEEDED":
+                            terminal_state = "FAILED"
+                        terminal_detail = f"{terminal_detail}; safe_stop unconfirmed on one or more arms"
                 except Exception as stop_exc:  # noqa: BLE001
                     log.exception("[vla] env.safe_stop failed")
                     if terminal_state == "SUCCEEDED":

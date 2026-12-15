@@ -731,6 +731,122 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         self.assertAlmostEqual(float(recorded[4][0]), 0.05, places=5)
         self.assertAlmostEqual(float(recorded[4][6]), 0.05, places=5)
 
+    def test_vla_runner_substep_cancel_timeout_guard_step0_and_safe_stop_regressions(self) -> None:
+        # 1. B1: 慢 env.step 阻塞期间触发 cancel，必须立即中止剩余 4 微步并返回 CANCELED
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        b1_steps = 0
+
+        class _SlowFirstSubstepEnv(_FakeEnv):
+            def step(self, action, action_mode: str = "absolute_joint", return_observation: bool = False) -> None:
+                nonlocal b1_steps
+                b1_steps += 1
+                if b1_steps == 1:
+                    first_entered.set()
+                    release_first.wait(timeout=2.0)
+                    time.sleep(0.11)
+
+        cfg_b1 = VlaSkillConfig(hz=10.0, interp_substeps=5, smooth_actions=False, allow_execute=True)
+        mgr_b1 = VlaRunManager(cfg_b1, env_factory=lambda _c, _e: _SlowFirstSubstepEnv(), policy_factory=lambda _c, _p: _SlowPolicy())
+        ok, rid, _ = mgr_b1.start_run("pick", max_steps=1, timeout_s=5.0, execute=True)
+        self.assertTrue(ok)
+        self.assertTrue(first_entered.wait(timeout=2.0))
+        c_ok, _ = mgr_b1.cancel(rid, reason="abort during slow substep")
+        self.assertTrue(c_ok)
+        release_first.set()
+        _, state_b1, detail_b1 = _wait_terminal(mgr_b1, rid)
+        self.assertEqual(state_b1, "CANCELED", detail_b1)
+        self.assertEqual(b1_steps, 1)
+
+        # 2. B2: timeout_s=0.03 在 10 Hz / 5 微步执行期间必须触发 TIMEOUT，绝不跑满 5 步报 SUCCEEDED
+        b2_env = _FakeEnv()
+        cfg_b2 = VlaSkillConfig(hz=10.0, interp_substeps=5, smooth_actions=False, allow_execute=True)
+        mgr_b2 = VlaRunManager(cfg_b2, env_factory=lambda _c, _e: b2_env, policy_factory=lambda _c, _p: _SlowPolicy())
+        ok, rid, _ = mgr_b2.start_run("pick", max_steps=1, timeout_s=0.03, execute=True)
+        self.assertTrue(ok)
+        _, state_b2, detail_b2 = _wait_terminal(mgr_b2, rid)
+        self.assertEqual(state_b2, "TIMEOUT", detail_b2)
+        self.assertLess(b2_env.step_calls, 5)
+
+        # 3. B4: 第 1 微步后切示教模式，第 2 微步发前 guard 必须拦截
+        b4_steps = 0
+
+        class _FlipModeEnv(_FakeEnv):
+            def __init__(self) -> None:
+                super().__init__()
+                self.teaching = False
+
+            def guard_can_accept_motion(self) -> None:
+                super().guard_can_accept_motion()
+                if self.teaching:
+                    raise RuntimeError("arm entered teaching mode")
+
+            def step(self, action, action_mode: str = "absolute_joint", return_observation: bool = False) -> None:
+                nonlocal b4_steps
+                b4_steps += 1
+                self.teaching = True
+
+        cfg_b4 = VlaSkillConfig(hz=30.0, interp_substeps=5, smooth_actions=False, allow_execute=True)
+        mgr_b4 = VlaRunManager(cfg_b4, env_factory=lambda _c, _e: _FlipModeEnv(), policy_factory=lambda _c, _p: _SlowPolicy())
+        ok, rid, _ = mgr_b4.start_run("pick", max_steps=1, timeout_s=2.0, execute=True)
+        self.assertTrue(ok)
+        _, state_b4, detail_b4 = _wait_terminal(mgr_b4, rid)
+        self.assertEqual(state_b4, "FAILED", detail_b4)
+        self.assertIn("teaching", detail_b4)
+        self.assertEqual(b4_steps, 1)
+
+        # 4. B7: 预检返回 0.0 通过，使能后正式 step==0 突然跳变 0.8 rad 必须拦截
+        class _TwoFacePolicy(_SlowPolicy):
+            def predict(self, images, state) -> np.ndarray:
+                self.calls += 1
+                out = np.zeros((14,), dtype=np.float32)
+                if self.calls >= 2:
+                    out[0] = 0.8
+                return out
+
+        for smooth_flag in (True, False):
+            env_b7 = _FakeEnv()
+            cfg_b7 = VlaSkillConfig(
+                hz=50.0,
+                smooth_actions=smooth_flag,
+                allow_execute=True,
+                max_start_joint_diff_rad=0.5,
+            )
+            mgr_b7 = VlaRunManager(cfg_b7, env_factory=lambda _c, _e: env_b7, policy_factory=lambda _c, _p: _TwoFacePolicy())
+            ok, rid, _ = mgr_b7.start_run("pick", max_steps=1, timeout_s=2.0, execute=True)
+            self.assertTrue(ok)
+            _, state_b7, detail_b7 = _wait_terminal(mgr_b7, rid)
+            self.assertEqual(state_b7, "FAILED", detail_b7)
+            self.assertIn("偏差过大", detail_b7)
+            self.assertEqual(env_b7.step_calls, 0)
+
+        # 5. B9: safe_stop 返回 False 未确认停稳时绝不报 SUCCEEDED
+        class _UnconfirmedStopEnv(_FakeEnv):
+            def enable_arms(self) -> None:
+                return
+
+            def safe_stop(self) -> bool:
+                return False
+
+        cfg_b9 = VlaSkillConfig(hz=100.0, allow_execute=True)
+        mgr_b9 = VlaRunManager(cfg_b9, env_factory=lambda _c, _e: _UnconfirmedStopEnv(), policy_factory=lambda _c, _p: _SlowPolicy())
+        ok, rid, _ = mgr_b9.start_run("pick", max_steps=1, timeout_s=2.0, execute=True)
+        self.assertTrue(ok)
+        _, state_b9, detail_b9 = _wait_terminal(mgr_b9, rid)
+        self.assertEqual(state_b9, "FAILED", detail_b9)
+        self.assertIn("safe_stop unconfirmed", detail_b9)
+
+        # 6. B10: 旧配置仅传 chunk_size=20 兼容默认 exec_chunk_size=15；越界/不支持组合拒收
+        compat_cfg = VlaSkillConfig.from_dict({"chunk_size": 20})
+        self.assertEqual(compat_cfg.exec_chunk_size, 15)
+        self.assertEqual(compat_cfg.prefetch_lead_steps, 6)
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(interp_substeps=11)
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(interp_substeps=5, action_mode="absolute_eef")
+        with self.assertRaises(ValueError):
+            VlaSkillConfig(async_prefetch=True, prefetch_lead_steps=0)
+
 
 if __name__ == "__main__":
     unittest.main()

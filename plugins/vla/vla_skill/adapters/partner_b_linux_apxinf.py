@@ -74,6 +74,7 @@ class PartnerBLinuxApxinfAdapter:
                     env_cfg,
                     desktop_path,
                     camera_backend=config.camera_backend,
+                    require_both_arms=bool(config.backend == "sdk" and not (config.left_can and config.right_can)),
                 )
 
         if config.left_can:

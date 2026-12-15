@@ -12,7 +12,7 @@
 # 1) 若直连网口未自动激活（Ubuntu 本机）
 nmcli connection up thor-direct
 
-# 2) 登录 Thor 交互终端（实机跑臂推荐，方便看实时日志和随时 Ctrl+C 急停）
+# 2) 登录 Thor 交互终端（实机跑臂推荐，方便看实时日志和软件中断退出）
 ssh thor
 
 # 3) 可选：仅在本地电脑调用 Thor 上的 APXinf 8000 服务时，另开终端建隧道
@@ -102,8 +102,8 @@ cd ~/Robonix_Integrated/modules/SongLing_Arm
 ```
 确认开头输出 `Preflight dry-run OK: max_start_joint_diff=...` 小于 `0.5 rad`（约 `28.6°`），且三路相机与双臂反馈正常，按 `Ctrl+C` 结束干跑。
 
-### 4.2 实机上电运行（高成功率 + 150 Hz 零相位微步插值丝滑版）
-确认工作区清空、双臂不在示教模式、实体急停与 `Ctrl+C` 触手可及后执行：
+### 4.2 实机上电运行（拍内 14 维同步线性微步插值参考参数）
+确认工作区清空、双臂不在示教模式、**硬件急停开关触手可及**后执行：
 ```bash
 cd ~/Robonix_Integrated/modules/SongLing_Arm
 .venv-ctrl/bin/python data-collecting/scripts/deploy_openpi_bimanual.py \
@@ -117,21 +117,21 @@ cd ~/Robonix_Integrated/modules/SongLing_Arm
   --print-every 15 --profile-timing --execute \
   --prompt "Pick up the plate from the rack with the left arm and place it flat on the table, then pick up the plate with the right arm and move it to the target area."
 ```
-> 运行中随时按 `Ctrl+C` 会触发 `safe_stop()` 低速保持在当前位姿（不会直接失能掉臂）。
+> 注意：`Ctrl+C` 仅发起软件退出请求（程序会尝试调用 `safe_stop()` 刷新当前位姿保持指令），**不能替代独立硬件急停开关与物理安全防护**。
 
 ---
 
-## 5. 参数作用与丝滑/成功率调参速查
+## 5. 参数作用与平滑/跟踪调参参考
 
-| 参数 | 作用 | 推荐值与调优建议 |
+| 参数 | 作用 | 实验参考与调优建议 |
 |---|---|---|
-| `--prompt` | 任务语言条件，必须与训练逐字一致 | **严禁随意改写**，OOD 指令会直接导致成功率骤降 |
-| `--lowpass-alpha` | 6 轴关节 EMA 平滑系数（`1.0` = 关闭；夹爪不经过 EMA） | **推荐 `0.95`（或 `1.0`）**；压低（≤`0.7`）会导致手臂滞后于夹爪开合，抓薄盘子易夹空 |
-| `--interp-substeps` | 单 30 Hz 节拍内对 14 维做零相位同步微步插值（`5` → 150 Hz，每 6.7 ms 一帧） | **推荐 `5`（可试 `4–6`）**；消除高跟随（200 Hz）接 30 Hz 阶梯指令的“一顿一顿”，且 0 相位滞后、不掉成功率 |
-| `--exec-chunk-size` / `--prefetch-lead-steps` | 差值决定重规划触发间隔，`lead/30s` 是抗重捕获缓冲 | **推荐 `32 / 24`**（800 ms 缓冲兜住 Thor CUDA Graph 重捕获，`overruns` 归零）；也可用 `25 / 18` |
-| `--chunk-blend-steps` | 新旧 chunk 切换时的关节线性过渡步数（夹爪免混合） | **推荐 `6`**（边界稍顿可加到 `8`，精细抓放嫌滞后可回调 `4`） |
-| `--max-joint-delta-rad` | 单 30 Hz 步最大允许关节增量（硬安全限幅） | **保持默认 `0.08`**；压太低会削峰导致快速下探/翻腕落后于夹爪 |
-| `--speed-ratio` | 底层 `MotionCtrl_2` 速度百分比 | 实机验证用 **`100`**；首次陌生桌面可临时用 `40` |
+| `--prompt` | 任务语言条件，应与训练数据集逐字一致 | 避免随意改写，防止 OOD 文本条件影响策略表现 |
+| `--lowpass-alpha` | 6 轴关节 EMA 平滑系数（`1.0` = 关闭；夹爪不经过 EMA） | 经验参考 `0.95`（或 `1.0`）；过小会增加关节相对夹爪开合的等效群延迟，精细抓放需现场对照验证 |
+| `--interp-substeps` | 单 30 Hz 控制周期内对 14 维共用比例做线性微步插值（`1..10`，仅支持 `absolute_joint`；`5` → 名义 150 Hz 指令更新率，无跨拍滞后，等效约 0.4 拍周期内群延迟） | 经验参考 `5`（可试 `4–6`）；用于缓和 30 Hz 阶梯指令在高跟随模式下的顿挫，实际更新率受周期剩余预算与通信耗时制约，平滑度与成功率需单变量实机对照验证 |
+| `--exec-chunk-size` / `--prefetch-lead-steps` | 差值决定重规划触发间隔，`lead/30s` 是抗重捕获缓冲 | 经验参考 `32 / 24`（800 ms 预取缓冲以缓解 Thor CUDA Graph 重捕获抖动）；也可用 `25 / 18` |
+| `--chunk-blend-steps` | 新旧 chunk 切换时的关节线性过渡步数（夹爪免混合） | 经验参考 `6`（边界偏顿可试 `8`，若感觉滞后可回调 `4`） |
+| `--max-joint-delta-rad` | 单 30 Hz 步相对实测位置的最大允许关节增量（硬安全限幅，微步亦受此盒约束） | 保持默认 `0.08`；过低会削峰导致快速动作滞后 |
+| `--speed-ratio` | 底层 `MotionCtrl_2` 速度百分比 | 熟台验证参考 `100`；首次陌生桌面建议先用 `40` |
 
 ---
 

@@ -18,6 +18,7 @@ VALID_BACKENDS = ("mock", "sdk", "windows_can")
 VALID_CAMERA_BACKENDS = ("mock", "realsense", "opencv")
 VALID_GRIPPER_UNITS = ("meter", "norm")
 VALID_OBSERVATION_FORMATS = ("aloha", "piperx")
+MAX_INTERP_SUBSTEPS = 10
 
 ADAPTER_ALIASES = {
     "": "auto",
@@ -158,9 +159,9 @@ class VlaSkillConfig:
     image_resize: int = 224
     action_dim: int = 14
     chunk_size: int = 50
-    exec_chunk_size: int = 25
+    exec_chunk_size: int = 15
     async_prefetch: bool = True
-    prefetch_lead_steps: int = 18
+    prefetch_lead_steps: int = 6
     chunk_blend_steps: int = 4
     infer_timeout_s: float = 5.0
 
@@ -213,8 +214,14 @@ class VlaSkillConfig:
             raise ValueError(f"speed_ratio 必须在 [1, 100] 范围内，当前为 {self.speed_ratio!r}")
         if not math.isfinite(self.hz) or self.hz <= 0.0:
             raise ValueError(f"hz 必须为正有限数，当前为 {self.hz!r}")
-        if int(self.interp_substeps) < 1:
-            raise ValueError(f"interp_substeps 必须 >= 1，当前为 {self.interp_substeps!r}")
+        if int(self.interp_substeps) < 1 or int(self.interp_substeps) > MAX_INTERP_SUBSTEPS:
+            raise ValueError(
+                f"interp_substeps 必须在 [1, {MAX_INTERP_SUBSTEPS}] 范围内，当前为 {self.interp_substeps!r}"
+            )
+        if int(self.interp_substeps) > 1 and self.action_mode != "absolute_joint":
+            raise ValueError(
+                f"interp_substeps > 1 仅支持 action_mode='absolute_joint'，当前为 {self.action_mode!r}"
+            )
         if not math.isfinite(self.infer_timeout_s) or self.infer_timeout_s <= 0.0:
             raise ValueError(f"infer_timeout_s 必须为正有限数，当前为 {self.infer_timeout_s!r}")
         if not math.isfinite(self.max_start_joint_diff_rad) or self.max_start_joint_diff_rad < 0.0:
@@ -233,6 +240,10 @@ class VlaSkillConfig:
             )
         if int(self.prefetch_lead_steps) < 0 or int(self.chunk_blend_steps) < 0:
             raise ValueError("prefetch_lead_steps 与 chunk_blend_steps 不能为负数")
+        if self.async_prefetch and int(self.prefetch_lead_steps) < 1:
+            raise ValueError(
+                f"开启 async_prefetch 时 prefetch_lead_steps 必须 >= 1，当前为 {self.prefetch_lead_steps!r}"
+            )
         if self.adapter == "partner_b_linux_apxinf" and (
             self.backend == "windows_can" or self.policy_mode == "act"
         ):
@@ -306,9 +317,9 @@ class VlaSkillConfig:
             image_resize=_as_int(cfg.get("image_resize"), 224),
             action_dim=_as_int(cfg.get("action_dim"), 14),
             chunk_size=_as_int(cfg.get("chunk_size"), 50),
-            exec_chunk_size=_as_int(cfg.get("exec_chunk_size"), 25),
+            exec_chunk_size=_as_int(cfg.get("exec_chunk_size"), 15),
             async_prefetch=_as_bool(cfg.get("async_prefetch"), True),
-            prefetch_lead_steps=_as_int(cfg.get("prefetch_lead_steps"), 18),
+            prefetch_lead_steps=_as_int(cfg.get("prefetch_lead_steps"), 6),
             chunk_blend_steps=_as_int(cfg.get("chunk_blend_steps"), 4),
             infer_timeout_s=_as_float(cfg.get("infer_timeout_s"), 5.0),
             env_config_path=_resolve_repo_path(
