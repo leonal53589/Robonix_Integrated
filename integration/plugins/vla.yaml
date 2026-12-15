@@ -14,7 +14,7 @@ files:
 thor_skills: [vla]
 external:
   cwd: modules/SongLing_Arm/data-collecting
-  argv: [python3, scripts/deploy_openpi_bimanual.py, --config, ../../../integration/vla_mock.yaml, --backend, mock, --camera-backend, mock, --observation-format, piperx, --chunk-size, '50', --max-steps, '1']
+  argv: [python3, scripts/deploy_openpi_bimanual.py, --config, ../../../integration/vla_mock.yaml, --backend, mock, --camera-backend, mock, --observation-format, aloha, --chunk-size, '50', --max-steps, '1']
 skill_config:
   vla:
     adapter: mock

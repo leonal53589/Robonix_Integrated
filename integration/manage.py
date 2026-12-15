@@ -185,11 +185,42 @@ def resolve_robot_config_path(name_or_path):
 
 
 _ENV_PLACEHOLDER_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*))?\}$")
+_SECRET_KEYS = {"api_key", "token", "secret", "password"}
 
 
-def _resolve_env_value(value):
+def _strict_bool(value, default=False):
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("1", "true", "yes", "on"):
+            return True
+        if low in ("0", "false", "no", "off"):
+            return False
+    raise ValueError(f"invalid boolean safety flag: {value!r}")
+
+
+def _redact_secrets(value):
     if isinstance(value, dict):
-        return {k: _resolve_env_value(v) for k, v in value.items()}
+        out = {}
+        for k, v in value.items():
+            if str(k).lower() in _SECRET_KEYS and isinstance(v, str) and v.strip() and not _ENV_PLACEHOLDER_RE.match(v.strip()):
+                out[k] = "***REDACTED***"
+            else:
+                out[k] = _redact_secrets(v)
+        return out
+    if isinstance(value, list):
+        return [_redact_secrets(v) for v in value]
+    return deepcopy(value)
+
+
+def _resolve_env_value(value, *, key_name=""):
+    if isinstance(value, dict):
+        return {k: _resolve_env_value(v, key_name=str(k)) for k, v in value.items()}
     if isinstance(value, list):
         return [_resolve_env_value(v) for v in value]
     if not isinstance(value, str):
@@ -198,6 +229,9 @@ def _resolve_env_value(value):
     if not m:
         return value
     var_name, fallback = m.group(1), m.group(2)
+    # 敏感凭据保留 `${VAR}` 占位符由运行期读取环境，严禁在渲染阶段明文落盘
+    if key_name.lower() in _SECRET_KEYS:
+        return f"${{{var_name}}}"
     env_val = os.environ.get(var_name)
     resolved = env_val.strip() if env_val is not None and env_val.strip() != "" else (fallback or "")
     low = resolved.lower()
@@ -223,14 +257,23 @@ def plan_robot_config(name_or_path, catalog=None):
     cfg, path = load_robot_config(name_or_path)
     cat = catalog or discover()
     skill_overrides = deepcopy(cfg.get("skill_config") or {})
-    # Enforce explicit top-level safety gates: false locks down execution even if omitted downstream.
-    if not bool(cfg.get("allow_execute", False)) and "vla" in skill_overrides:
-        skill_overrides["vla"].setdefault("allow_execute", False)
-        if skill_overrides["vla"].get("allow_execute") is True and cfg.get("allow_execute") is False:
-            skill_overrides["vla"]["allow_execute"] = False
-    if not bool(cfg.get("allow_motion", False)) and "classic_nav" in skill_overrides:
-        if skill_overrides["classic_nav"].get("allow_nav2") is True and cfg.get("allow_motion") is False:
-            skill_overrides["classic_nav"]["allow_nav2"] = False
+    top_allow_execute = _strict_bool(cfg.get("allow_execute"), default=False)
+    top_allow_motion = _strict_bool(cfg.get("allow_motion"), default=False)
+    # Enforce explicit top-level safety gates: false unconditionally locks down downstream flags,
+    # even when `skill_config` omits the skill section (blocking env-var bypass downstream).
+    selected_plugins = set(cfg.get("plugins") or [])
+    if "vla" in skill_overrides or "vla" in selected_plugins:
+        vla_cfg = skill_overrides.setdefault("vla", {})
+        if not top_allow_execute:
+            vla_cfg["allow_execute"] = False
+        elif "allow_execute" in vla_cfg:
+            vla_cfg["allow_execute"] = _strict_bool(vla_cfg.get("allow_execute"), default=False)
+    if "classic_nav" in skill_overrides or "classic" in selected_plugins:
+        nav_cfg = skill_overrides.setdefault("classic_nav", {})
+        if not top_allow_motion:
+            nav_cfg["allow_nav2"] = False
+        elif "allow_nav2" in nav_cfg:
+            nav_cfg["allow_nav2"] = _strict_bool(nav_cfg.get("allow_nav2"), default=False)
 
     pilot_cfg = deepcopy(cfg.get("pilot") or {})
     vlm_upstream = str(((pilot_cfg.get("vlm") or {}).get("upstream")) or "").strip()
@@ -239,8 +282,8 @@ def plan_robot_config(name_or_path, catalog=None):
         "display_name": cfg.get("display_name", cfg["robot_id"]),
         "role": cfg.get("role", "robot"),
         "config_path": os.path.relpath(path, ROOT),
-        "allow_motion": bool(cfg.get("allow_motion", False)),
-        "allow_execute": bool(cfg.get("allow_execute", False)),
+        "allow_motion": top_allow_motion,
+        "allow_execute": top_allow_execute,
         "managed_services": deepcopy(cfg.get("managed_services") or {}),
         "peers": list(cfg.get("peers") or []),
     }
@@ -255,7 +298,7 @@ def render(result, output):
     if result.get("robot_id"):
         template["name"] = result["robot_id"]
     if result.get("pilot"):
-        template["system"]["pilot"] = deepcopy(result["pilot"])
+        template["system"]["pilot"] = _redact_secrets(result["pilot"])
     if os.getenv("ROBONIX_ADVERTISE_HOST") == "127.0.0.1":
         for service in ("atlas", "soma"):
             component = template["system"][service]
@@ -275,7 +318,9 @@ def render(result, output):
     soma = template["system"]["soma"]
     soma["robot_yaml"] = os.path.relpath(DEPLOY / soma["robot_yaml"], output)
     (output / "robonix_manifest.yaml").write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
-    (output / "plan.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (output / "plan.json").write_text(
+        json.dumps(_redact_secrets(result), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def main():
@@ -313,7 +358,7 @@ def main():
             render(result, output)
             print(output)
         else:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print(json.dumps(_redact_secrets(result), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

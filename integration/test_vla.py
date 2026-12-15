@@ -20,9 +20,13 @@ class VLA(unittest.TestCase):
         received = []
 
         def reply(socket):
-            socket.send(msgpack_numpy.packb({}))
-            received.append(msgpack_numpy.unpackb(socket.recv()))
-            socket.send(msgpack_numpy.packb({"actions": np.zeros((50, 14), dtype=np.float32)}))
+            socket.send(msgpack_numpy.packb({"gripper_unit": "meter", "joint_unit": "radian", "action_dim": 14, "observation_format": "aloha", "action_horizon": 50}))
+            try:
+                while True:
+                    received.append(msgpack_numpy.unpackb(socket.recv()))
+                    socket.send(msgpack_numpy.packb({"actions": np.zeros((50, 14), dtype=np.float32)}))
+            except Exception:
+                return
 
         result = manage.plan(manage.discover(), ["vla"])
         with serve(reply, "127.0.0.1", 0) as server:
@@ -38,11 +42,12 @@ class VLA(unittest.TestCase):
                 thread.join(timeout=2)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("DRY-RUN", proc.stdout)
-        self.assertEqual(len(received), 1)
+        # deploy_openpi_bimanual 先做 1 次起飞前干跑预检，再进入主循环跑 --max-steps 1
+        self.assertGreaterEqual(len(received), 2)
         self.assertEqual(received[0]["prompt"], "pick")
-        self.assertEqual(received[0]["observation.state"].shape, (14,))
-        for view in ["front", "left_wrist", "right_wrist"]:
-            self.assertEqual(received[0]["observation.images." + view].shape, (224, 224, 3))
+        self.assertEqual(received[0]["state"].shape, (14,))
+        for view in ["cam_high", "cam_left_wrist", "cam_right_wrist"]:
+            self.assertEqual(received[0]["images"][view].shape, (3, 224, 224))
 
     def test_native_policy(self):
         import json

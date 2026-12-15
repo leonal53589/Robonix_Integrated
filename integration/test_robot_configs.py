@@ -85,6 +85,7 @@ class TestRobotConfigs(unittest.TestCase):
                 "PIPER_VLA_ALLOW_EXECUTE": "true",
                 "PIPER_VLA_DESKTOP_CONFIG": "/tmp/custom_desktop.json",
                 "VLM_BASE_URL": "http://127.0.0.1:9000/v1",
+                "VLM_API_KEY": "sk-test-must-not-leak",
                 "VLM_MODEL": "qwen-vl",
             },
             clear=False,
@@ -94,12 +95,48 @@ class TestRobotConfigs(unittest.TestCase):
             self.assertTrue(result["configs"]["vla"]["allow_execute"])
             self.assertEqual(result["configs"]["vla"]["desktop_config_path"], "/tmp/custom_desktop.json")
             self.assertIn("pilot", result)
+            self.assertEqual(result["pilot"]["vlm"]["api_key"], "${VLM_API_KEY}")
 
             with tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp)
                 manage.render(result, out)
+                manifest_text = (out / "robonix_manifest.yaml").read_text(encoding="utf-8")
+                plan_text = (out / "plan.json").read_text(encoding="utf-8")
+                self.assertNotIn("sk-test-must-not-leak", manifest_text)
+                self.assertNotIn("sk-test-must-not-leak", plan_text)
                 manifest = manage.read(out / "robonix_manifest.yaml")
                 self.assertEqual(manifest["system"]["pilot"]["vlm"]["upstream"], "http://127.0.0.1:9000/v1")
+                self.assertEqual(manifest["system"]["pilot"]["vlm"]["api_key"], "${VLM_API_KEY}")
+
+    def test_top_level_allow_execute_false_blocks_string_or_int_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "strict_gate.yaml"
+            cfg_path.write_text(
+                "\n".join(
+                    [
+                        "robot_id: strict_station",
+                        "allow_motion: false",
+                        "allow_execute: false",
+                        "plugins: [system, peer_comm, vla]",
+                        "skill_config:",
+                        "  vla:",
+                        '    allow_execute: "true"',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            result = manage.plan_robot_config(cfg_path)
+            self.assertFalse(result["allow_execute"])
+            self.assertFalse(result["configs"]["vla"]["allow_execute"])
+
+            omitted_path = Path(tmp) / "omitted_skill_cfg.yaml"
+            omitted_path.write_text(
+                "robot_id: strict_omitted\nallow_motion: false\nallow_execute: false\nplugins: [system, peer_comm, vla]\n",
+                encoding="utf-8",
+            )
+            result2 = manage.plan_robot_config(omitted_path)
+            self.assertFalse(result2["configs"]["vla"]["allow_execute"])
 
 
 if __name__ == "__main__":
