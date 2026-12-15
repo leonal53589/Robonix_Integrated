@@ -138,6 +138,32 @@ class TestRobotConfigs(unittest.TestCase):
             result2 = manage.plan_robot_config(omitted_path)
             self.assertFalse(result2["configs"]["vla"]["allow_execute"])
 
+            # 非 pilot skill 配置中的明文 token/api_key 在 render() 落盘时亦须脱敏
+            secret_cfg_path = Path(tmp) / "skill_secret.yaml"
+            secret_cfg_path.write_text(
+                "\n".join(
+                    [
+                        "robot_id: secret_check",
+                        "allow_motion: false",
+                        "allow_execute: false",
+                        "plugins: [system, peer_comm, vla]",
+                        "skill_config:",
+                        "  peer_comm:",
+                        '    token: "plain-secret-token-xyz"',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res_secret = manage.plan_robot_config(secret_cfg_path)
+            out_dir = Path(tmp) / "rendered"
+            manage.render(res_secret, out_dir)
+            manifest_txt = (out_dir / "robonix_manifest.yaml").read_text(encoding="utf-8")
+            plan_txt = (out_dir / "plan.json").read_text(encoding="utf-8")
+            self.assertNotIn("plain-secret-token-xyz", manifest_txt)
+            self.assertNotIn("plain-secret-token-xyz", plan_txt)
+            self.assertIn("***REDACTED***", manifest_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

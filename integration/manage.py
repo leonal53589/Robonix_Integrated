@@ -317,7 +317,8 @@ def render(result, output):
         entry["path"] = os.path.relpath(pkg_path, output)
     soma = template["system"]["soma"]
     soma["robot_yaml"] = os.path.relpath(DEPLOY / soma["robot_yaml"], output)
-    (output / "robonix_manifest.yaml").write_text(yaml.safe_dump(template, sort_keys=False), encoding="utf-8")
+    safe_template = _redact_secrets(template)
+    (output / "robonix_manifest.yaml").write_text(yaml.safe_dump(safe_template, sort_keys=False), encoding="utf-8")
     (output / "plan.json").write_text(
         json.dumps(_redact_secrets(result), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
