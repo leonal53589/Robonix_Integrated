@@ -186,11 +186,24 @@ def resolve_robot_config_path(name_or_path):
 
 _ENV_PLACEHOLDER_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-(.*))?\}$")
 _SECRET_KEY_TOKENS = ("api_key", "apikey", "token", "secret", "password", "passwd")
+_NON_SECRET_SUFFIXES = ("_path", "_file", "_token_count", "_token_limit", "_token_len")
+_LLM_TOKEN_COUNT_KEYS = (
+    "max_tokens",
+    "min_tokens",
+    "num_tokens",
+    "context_window_tokens",
+    "context_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+)
 
 
 def _is_secret_key(key_name):
     low = str(key_name).strip().lower()
-    if low.endswith("_path") or low.endswith("_file"):
+    if low in _LLM_TOKEN_COUNT_KEYS or low.endswith(_NON_SECRET_SUFFIXES):
         return False
     return any(tok in low for tok in _SECRET_KEY_TOKENS)
 
@@ -211,33 +224,39 @@ def _strict_bool(value, default=False):
     raise ValueError(f"invalid boolean safety flag: {value!r}")
 
 
-def _redact_secrets(value):
+def _redact_leaf(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or _ENV_PLACEHOLDER_RE.match(stripped):
+            return value
+        return "***REDACTED***"
+    return "***REDACTED***"
+
+
+def _redact_secrets(value, *, in_secret=False):
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if _is_secret_key(k) and v is not None and not isinstance(v, (dict, list)):
-                if isinstance(v, str):
-                    stripped = v.strip()
-                    if stripped and not _ENV_PLACEHOLDER_RE.match(stripped):
-                        out[k] = "***REDACTED***"
-                    else:
-                        out[k] = v
-                else:
-                    # 数字型/非字符串凭据（如纯数字 password）同样必须脱敏
-                    out[k] = "***REDACTED***"
-            else:
-                out[k] = _redact_secrets(v)
+            child_secret = in_secret or _is_secret_key(k)
+            out[k] = _redact_secrets(v, in_secret=child_secret)
         return out
     if isinstance(value, list):
-        return [_redact_secrets(v) for v in value]
+        return [_redact_secrets(v, in_secret=in_secret) for v in value]
+    if in_secret:
+        return _redact_leaf(value)
     return deepcopy(value)
 
 
-def _resolve_env_value(value, *, key_name=""):
+def _resolve_env_value(value, *, key_name="", in_secret=False):
     if isinstance(value, dict):
-        return {k: _resolve_env_value(v, key_name=str(k)) for k, v in value.items()}
+        return {
+            k: _resolve_env_value(v, key_name=str(k), in_secret=(in_secret or _is_secret_key(str(k))))
+            for k, v in value.items()
+        }
     if isinstance(value, list):
-        return [_resolve_env_value(v) for v in value]
+        return [_resolve_env_value(v, key_name=key_name, in_secret=in_secret) for v in value]
     if not isinstance(value, str):
         return value
     m = _ENV_PLACEHOLDER_RE.match(value.strip())
@@ -245,7 +264,7 @@ def _resolve_env_value(value, *, key_name=""):
         return value
     var_name, fallback = m.group(1), m.group(2)
     # 敏感凭据保留 `${VAR}` 占位符由运行期读取环境，严禁在渲染阶段明文落盘
-    if _is_secret_key(key_name):
+    if in_secret or _is_secret_key(key_name):
         return f"${{{var_name}}}"
     env_val = os.environ.get(var_name)
     resolved = env_val.strip() if env_val is not None and env_val.strip() != "" else (fallback or "")

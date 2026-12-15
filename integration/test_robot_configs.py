@@ -154,6 +154,10 @@ class TestRobotConfigs(unittest.TestCase):
                         '    token: "plain-secret-token-xyz"',
                         "    password: 987654321",
                         '    access_token: "${MY_ACCESS_TOKEN:-}"',
+                        '    api_tokens: ["list-secret-1", "list-secret-2"]',
+                        "    secrets:",
+                        '      nested_key: "dict-secret-3"',
+                        "    context_window_tokens: 8192",
                     ]
                 )
                 + "\n",
@@ -165,11 +169,19 @@ class TestRobotConfigs(unittest.TestCase):
                 manage.render(res_secret, out_dir)
                 manifest_txt = (out_dir / "robonix_manifest.yaml").read_text(encoding="utf-8")
                 plan_txt = (out_dir / "plan.json").read_text(encoding="utf-8")
-                for leaked in ("plain-secret-token-xyz", "987654321", "tok-env-secret-999"):
+                for leaked in (
+                    "plain-secret-token-xyz",
+                    "987654321",
+                    "tok-env-secret-999",
+                    "list-secret-1",
+                    "list-secret-2",
+                    "dict-secret-3",
+                ):
                     self.assertNotIn(leaked, manifest_txt)
                     self.assertNotIn(leaked, plan_txt)
                 self.assertIn("***REDACTED***", manifest_txt)
                 self.assertIn("${MY_ACCESS_TOKEN}", manifest_txt)
+                self.assertIn("8192", manifest_txt)
 
 
 if __name__ == "__main__":
