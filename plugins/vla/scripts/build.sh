@@ -5,10 +5,13 @@ PKG_ROOT="${RBNX_PACKAGE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 ROBONIX_ROOT="$(cd "$PKG_ROOT/../.." && pwd)"
 SDK_ROOT="$ROBONIX_ROOT/modules/SongLing_Arm"
 
-if [[ -n "${ROBONIX_VLA_PYTHON:-${PIPER_VLA_PYTHON:-}}" ]]; then
-    export PATH="$(dirname "${ROBONIX_VLA_PYTHON:-$PIPER_VLA_PYTHON}"):$PATH"
+PYTHON_BIN="${RBNX_CODEGEN_PYTHON:-${ROBONIX_VLA_PYTHON:-${PIPER_VLA_PYTHON:-}}}"
+if [[ -n "$PYTHON_BIN" ]]; then
+    export PATH="$(dirname "$PYTHON_BIN"):$PATH"
+    export RBNX_CODEGEN_PYTHON="$PYTHON_BIN"
 elif [[ -x "$SDK_ROOT/.venv-ctrl/bin/python" ]]; then
     export PATH="$SDK_ROOT/.venv-ctrl/bin:$PATH"
+    export RBNX_CODEGEN_PYTHON="$SDK_ROOT/.venv-ctrl/bin/python"
 fi
 
 FLAGS=(--mcp)

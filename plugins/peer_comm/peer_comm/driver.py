@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Robonix MCP Skill driver for unified peer communication (`robonix/skill/peer_comm`)."""
 
-from __future__ import annotations
-
 import logging
 import os
 import socket

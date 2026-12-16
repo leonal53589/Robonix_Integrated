@@ -65,6 +65,8 @@ def on_activate() -> Ok | Err:
     global _manager
     if _config is None or _adapter is None:
         return Err("vla skill not initialized")
+    if _manager is not None and not _manager.is_idle():
+        return Err("previous VLA worker is still shutting down; refusing concurrent activation")
     ok, msg = _adapter.check_ready(_config)
     if not ok:
         return Err(msg)
@@ -74,23 +76,34 @@ def on_activate() -> Ok | Err:
     return Ok()
 
 
+def _shutdown_wait_timeout_s() -> float:
+    infer_timeout = float(_config.infer_timeout_s) if _config is not None else 5.0
+    return max(5.0, infer_timeout + 3.0)
+
+
 @skill.on_deactivate
-def on_deactivate() -> Ok:
+def on_deactivate() -> Ok | Err:
     global _manager
     if _manager is not None:
+        wait_s = _shutdown_wait_timeout_s()
         _manager.cancel(reason="skill deactivated")
-        _manager.wait_idle(timeout_s=5.0)
+        if not _manager.wait_idle(timeout_s=wait_s):
+            log.error("[vla] worker did not exit within %.1fs on deactivate; keeping manager locked", wait_s)
+            return Err("vla worker still stopping; refusing to drop hardware lock")
         _manager = None
     log.info("[vla] deactivated")
     return Ok()
 
 
 @skill.on_shutdown
-def on_shutdown() -> Ok:
+def on_shutdown() -> Ok | Err:
     global _manager
     if _manager is not None:
+        wait_s = _shutdown_wait_timeout_s()
         _manager.cancel(reason="skill shutdown")
-        _manager.wait_idle(timeout_s=5.0)
+        if not _manager.wait_idle(timeout_s=wait_s):
+            log.error("[vla] worker did not exit within %.1fs on shutdown; keeping manager locked", wait_s)
+            return Err("vla worker still stopping during shutdown")
         _manager = None
     log.info("[vla] shutdown complete")
     return Ok()

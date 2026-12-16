@@ -1,7 +1,8 @@
 # 双臂移动机器人“产线取糖果盘 -> 待客桌寻人递送”系统化流程与混合导航设计文档
 
-> **文档定位**：[`Robonix_Integrated`](../README.md) 仓库后续所有导航标定、混合导航整合、多机协同与 VLA 递送开发的**主蓝图与执行基准文档**。  
-> **当前版本**：v0.2（2026-12-14 更新：工位 A 两段靠台与「A 出站直退转向 → 免绕行 G 直接具身直达人前 0.5 m」已实车验收；下一阶段重点为统一系统主体插件化架构，详见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](PLUGIN_ARCHITECTURE_PLAN_ZH.md)）
+> **文档定位**：[`Robonix_Integrated`](../README.md) 仓库导航标定、混合导航整合与糖果递送流程蓝图（全仓总导航见 [integration/README.md](README.md)，插件架构见 [plugins/README.md](../plugins/README.md)）。
+> **术语统一说明**：本仓角色配置统一约定 **工位 A（`station_a_windows.yaml`）= Windows Partner A (ACT)**，**工位 B（`station_b_dual_piper.yaml`）= Linux Thor Partner B (π0.5/APXinf)**；VLA 统一契约已收口为 **`robonix/skill/vla/run`**（原早期草稿中的 `vla/infer` 已废弃）。
+> **历史归档**：早期阶段性改造计划已归档至 [docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md](docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md)。
 
 ---
 
@@ -9,7 +10,7 @@
 
 本系统在统一插件化仓库 [`Robonix_Integrated`](../) 上运行，面向实验室服务流水线场景：
 
-1. **产线端（Station B · 桌面对向 4 台 PiPER + Windows Robonix）**：自动生产出“糖果盘”，完工后通过多机通信接口向总控 / 移动机器人 A 发出产出完成信号。
+1. **产线端（工位 A · Windows Partner A ACT / 工位 B · Linux Thor Partner B π0.5）**：自动生产出“糖果盘”，完工后通过多机通信接口向总控 / 移动机器人发出产出完成信号。
 2. **移动机器人端（Robot A · Thor + Ranger Delta 底盘 + 双臂 PiPER 从臂 + ODIN1 + 相机）**：
    - 经**传统高精地图导航（`classic_nav`）**前往产线旁的**固定取盘预备工位 A**，确保每次位姿高度一致；
    - 收到“产线完成 + 本车已到位 A”握手信号后，触发 **VLA 抓取任务**拿取糖果盘；
@@ -63,12 +64,12 @@
         │
         ▼
 [Stage 1: 协同准备（并行）]
-   ├─ 产线 Station B (Windows Robonix / 4臂): 制作并摆放糖果盘 -> 发送 CANDY_READY
-   └─ 移动机器人 A (classic_nav): 固定位姿前往 Station A (x_A, y_A, yaw_A) -> 停稳 ARRIVED_AT_A
+   ├─ 产线工位（Station A Windows ACT / Station B Linux Thor π0.5）: 制作并摆放糖果盘 -> 发送 CANDY_READY
+   └─ 移动机器人 A (classic_nav): 固定位姿前往取盘预备工位 (x_A, y_A, yaw_A) -> 停稳 ARRIVED_AT_A
         │
         ▼ (双条件握手门禁: ARRIVED_AT_A && CANDY_READY)
 [Stage 2: VLA 取盘]
-   机器人 A 调用 robonix/skill/vla/infer (pick) -> 抓取糖果盘并收拢至安全运输姿态 -> PICK_SUCCEEDED
+   机器人 A 调用 robonix/skill/vla/run (pick) -> 抓取糖果盘并收拢至安全运输姿态 -> PICK_SUCCEEDED
         │
         ▼
 [Stage 3: 传统导航 · 载盘转场]
@@ -82,7 +83,7 @@
         │
         ▼ (到达反馈触发自身 Robonix Executor 下一节点)
 [Stage 5: VLA 放盘递送 -> 归位待命]
-   机器人 A 调用 robonix/skill/vla/infer (place) -> 将糖果盘放至客人面前桌面、双臂回安全位
+   机器人 A 调用 robonix/skill/vla/run (place) -> 将糖果盘放至客人面前桌面、双臂回安全位
    -> 可选 classic_nav 返回待命位 / Station A，准备下一轮
 ```
 
@@ -90,9 +91,9 @@
 
 | 通信边界 | 方向 | 推荐接口与契约 | 携带关键信息 |
 | --- | --- | --- | --- |
-| **产线完成 -> 机器人 A 开始取盘** | Windows Station B -> 机器人 A Supervisor / Atlas | 复用/扩展现有 SSE / Webhook 或 MCP `peer_receiver`（建议定义统一工位事件 `station_b_candy_ready`） | `batch_id`, `tray_pose_hint`, `ready: true`, `timestamp_ms` |
-| **机器人 A 内部阶段流转** | `Executor` RTDL DAG / `Supervisor` | `classic_nav/navigate(/status)` -> `vla/infer(/status)` -> `embodied_nav/navigate(/status)` | `state=SUCCEEDED`, `pose(x,y,yaw)`, `front_obstacle_x_m`, `result_json` |
-| **到人完成 -> 放盘 VLA** | `embodied_nav` -> 总控 -> `vla` | 具身导航返还 `SUCCEEDED` 与 `front_obstacle_x_m` 后，总控作为强前置条件触发放盘 `vla/infer` | `person_pose_hint`, `front_obstacle_x_m`, `prompt="place candy tray on table"` |
+| **产线完成 -> 机器人 A 开始取盘** | 产线工位 A (Windows) / B (Linux Thor) -> 机器人 A Supervisor / Atlas | 统一 MCP `robonix/skill/peer_comm/{notify,station_ready}`（及兼容 SSE / Webhook） | `batch_id`, `tray_pose_hint`, `ready: true`, `timestamp_ms` |
+| **机器人 A 内部阶段流转** | `Executor` RTDL DAG / `Supervisor` | `classic_nav/navigate(/status)` -> `vla/run(/status)` -> `embodied_nav/navigate(/status)` | `state=SUCCEEDED`, `pose(x,y,yaw)`, `front_obstacle_x_m`, `result_json` |
+| **到人完成 -> 放盘 VLA** | `embodied_nav` -> 总控 -> `vla` | 具身导航返还 `SUCCEEDED` 与 `front_obstacle_x_m` 后，总控作为强前置条件触发放盘 `vla/run` | `person_pose_hint`, `front_obstacle_x_m`, `prompt="place candy tray on table"` |
 
 ---
 
@@ -120,14 +121,14 @@
 
 ### 5.4 `vla` Skill 从当前 `mock` 收敛为“统一系统插件 + 双后端（Partner A / Partner B）”
 - 当前仓库内并存三套臂/VLA 入口：主仓库 `examples/.../skills/vla`（`mock` 合成观测）、`SongLing_Arm@main`（Partner A Windows CAN + ACT）与 `SongLing_Arm@feat/linux-collect-vla-opt`（Partner B 已跑通全量训练的 `APXinf-robo` + 自带 `third_party/robonix` 子模块与 `piper_vla` skill）。
-- **最优统一改造方案**（完整计划见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](PLUGIN_ARCHITECTURE_PLAN_ZH.md)）：
+- **最优统一改造方案**（已落地至 [plugins/README.md](../plugins/README.md)，原规划归档见 [docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md](docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md)）：
   1. **系统主体归位**：去掉 `SongLing_Arm` 内部嵌套的 `third_party/robonix` 子模块，由顶层 `Robonix_Integrated` 统一作为系统核心（参考 [`26-Auto-aim_leg`](/home/leona/WorkingSpace/other/Auto_Aim/26-Auto-aim_leg/README.md) 的 `Core + app_plugin + 顶层配置装配` 模式）；
   2. **合并 `SongLing_Arm` 双分支**：无损保留 Partner B 的 Linux SocketCAN 采集 + `APXinf-robo` 推理链，与 Partner A 的 `act/`、`windows_can.py`；
   3. **统一 `robonix/skill/vla` 契约与顶层机器人配置（`configs/robots/*.yaml`）**：产线工位机仅注册 `[peer_comm, vla]`，移动双臂机器人注册 `[peer_comm, nav_base, classic_nav, embodied_nav, vla]`；Partner A 与 Partner B 通过配置切换各自后端插件，共用同一仓库与同一套 Robonix 启动调度命令。
 
-### 5.5 双向多机握手扩展（Station B <-> Robot A）
-- 目前 [`workflow_events.py`](../examples/embodied_nav_multi_robot/scripts/workflow_events.py) 与 [`partner_windows/`](../examples/embodied_nav_multi_robot/partner_windows/) 已实现“Robot A 完成 -> 通知 Windows 伙伴端”。
-- 后续只需在总控 `web/server.py` 与 `supervisor` 中补齐反向入口（例如 `POST /api/station-b/ready` 或双向 SSE / MCP），并在统一 `peer_comm` 插件中固化 Skill 级实时停止（`/cancel`）转发，即可完成“**Station B 产出完成 -> Robot A 开始取盘 -> 客人桌前放盘**”全闭环。
+### 5.5 双向多机握手扩展（产线工位 A/B <-> 移动机器人）
+- 目前 [`workflow_events.py`](../examples/embodied_nav_multi_robot/scripts/workflow_events.py) 与 [`partner_windows/`](../examples/embodied_nav_multi_robot/partner_windows/) 已实现“移动机器人完成 -> 通知 Windows 工位端”。
+- 后续只需在总控 `web/server.py` 与 `supervisor` 中补齐反向入口（例如 `POST /api/station/ready` 或双向 SSE / MCP），并在统一 `peer_comm` 插件中固化 Skill 级实时停止（`/cancel`）转发，即可完成“**产线工位（Station A Windows / Station B Linux Thor）产出完成 -> 移动机器人开始取盘 -> 客人桌前放盘**”全闭环。
 
 ---
 
@@ -138,7 +139,7 @@
 ✅ Step 3-4: 实车标定工位 A (station_a.npz, 误差 < 1.1 cm) 与待客桌区域 (lab_scene.yaml) 完成
 ✅ Step 5:   打通「A 两段靠台 -> 直退 22 cm 原地转向朝向待客区 -> map_nav2 免扫圈直达人前 0.5 m」
              （并验证 VGICP min_overlap_8cm=0.56 动态桌人旁不丢锁、目标刷新防抖全程零卡顿）
-▶ Step 6（下一里程碑 — 详见 PLUGIN_ARCHITECTURE_PLAN_ZH.md）:
+▶ Step 6（下一里程碑 — 详见 docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md 与 plugins/README.md）:
    6.1 合并 SongLing_Arm main(Partner A) 与 feat/linux-collect-vla-opt(Partner B)，剔除反向 robonix 嵌套
    6.2 将 piper_vla / ACT 统一收敛至 Robonix_Integrated 插件层，拆分各自 adapter
    6.3 新增 configs/robots/*.yaml 顶层角色装配（产线臂 A/B 仅配 VLA+通讯；移动车配导航+VLA+通讯）

@@ -1,6 +1,9 @@
 """Run one foreground entry or orchestrated robot profile without auto-enabling hardware motion."""
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import json
 import os
 from pathlib import Path
@@ -29,8 +32,9 @@ def command(result, target, prompt=""):
         args = list(spec["argv"])
         if target == "vla":
             args[0] = sys.executable
-            client = ROOT / "modules/SongLing_Arm/vla/packages/openpi-client/src"
-            env["PYTHONPATH"] = str(client) + os.pathsep + env.get("PYTHONPATH", "")
+            client = ROOT / "modules/SongLing_Arm/policies/openpi/packages/openpi-client/src"
+            extra = os.pathsep.join([str(ROOT / "modules/SongLing_Arm"), str(ROOT / "modules/piper_sdk"), str(client)])
+            env["PYTHONPATH"] = extra + os.pathsep + env.get("PYTHONPATH", "")
             args += ["--prompt", prompt]
     elif target == "console" and "embodied" in result["selected"]:
         args = ["python3", "modules/Embodied_Navigation/deploy/thor/robotctl.py", "serve"]
@@ -95,10 +99,19 @@ def main():
             lock = (
                 Path(os.getenv("XDG_RUNTIME_DIR", str(Path.home())))
                 / f".robonix-{resource}.lock"
-            ).open("a")
+            ).open("a+b")
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                if fcntl is not None:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    import msvcrt
+
+                    if lock.tell() == 0:
+                        lock.write(b"\0")
+                        lock.flush()
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except (BlockingIOError, OSError):
                 sys.exit(f"resource busy: {resource}")
             locks.append(lock)
     for lock in locks:

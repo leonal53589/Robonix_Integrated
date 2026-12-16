@@ -6,11 +6,13 @@ description: Unified dual-arm AgileX PiPER VLA manipulation skill supporting moc
 
 Runs closed-loop Vision-Language-Action (VLA) policies on dual-arm AgileX PiPER setups (both fixed workstation arms and the mobile Thor robot) behind a single Robonix contract.
 
-## Adapters
+## Orthogonal Architecture (`RobotRuntime × PolicyClient`)
 
-- `mock`: Zero-hardware dry-run/simulation backend.
-- `partner_b_linux_apxinf`: Linux SocketCAN + RealSense + OpenPI/APXinf WebSocket policy server (`modules/SongLing_Arm/data-collecting`).
-- `partner_a_win_act`: Windows `candle` CAN + OpenCV + ACT / Windows policy server (`modules/SongLing_Arm/act` & `windows_policy_control.py`).
+The VLA skill decouples hardware/OS runtimes from System 1 policy protocols so any policy can run on any supported runtime without combinatorial adapter sprawl:
+
+- **Runtimes (`vla_skill/runtimes/`)**: `linux` (SocketCAN + RealSense via `modules/SongLing_Arm/piperx_toolkit`), `windows` (`candle` CAN via `modules/SongLing_Arm/deploy/windows`), `mock` (zero-hardware CI).
+- **Policies (`vla_skill/policies/`)**: `openpi` (π0.5 JAX or APXinf engine in `modules/SongLing_Arm/policies/openpi`), `act` (`modules/SongLing_Arm/policies/act`), `mock`, plus dynamic registration for future System 1 policies (e.g. `rua`, `wam`).
+- **Legacy Preset Aliases**: `partner_b_linux_apxinf` (`linux × openpi`), `partner_a_win_act` (`windows × act`), `mock`.
 
 ## Tools
 

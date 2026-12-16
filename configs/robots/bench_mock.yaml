@@ -22,6 +22,7 @@ skill_config:
     mock_duration_s: 0.5
   vla:
     adapter: mock
+    runtime: mock
     policy_mode: mock
     backend: mock
     camera_backend: mock

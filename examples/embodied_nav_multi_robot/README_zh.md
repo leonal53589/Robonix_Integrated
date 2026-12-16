@@ -1,3 +1,5 @@
+> **导航提示**：本目录保留早期多机联动示例文档。正式统一的角色配置（工位 A Windows / 工位 B Linux Thor / 移动车）与最新开发规范请直接查看全仓唯一总入口 [../../integration/README.md](../../integration/README.md)。
+
 # 基于 Robonix 的具身导航部署、多机监督与异步控制指南
 
 本文档记录机器人 A（Thor 端 LightNav 具身导航）直接纳入 **Robonix 全托管部署**（`Atlas` + `Soma` + `Executor` + 异步 `embodied_nav` Skill）的实现结构，以及**本机总控（Supervisor）实时监督进度与定点停止 Skill** 的验证步骤。

@@ -6,7 +6,12 @@ import sys
 import numpy as np
 
 arm = Path(__file__).resolve().parents[3] / "modules/SongLing_Arm"
-sys.path[:0] = [str(arm / "data-collecting"), str(arm / "vla/packages/openpi-client/src")]
+sys.path[:0] = [
+    str(arm),
+    str(arm / "policies/openpi/packages/openpi-client/src"),
+    str(arm / "data-collecting"),
+    str(arm / "vla/packages/openpi-client/src"),
+]
 from piperx_toolkit.deploy.openpi_remote import OpenPIRemotePolicy
 
 

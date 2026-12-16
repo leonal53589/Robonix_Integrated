@@ -14,16 +14,28 @@ plugins:
 skill_config:
   vla:
     adapter: partner_b_linux_apxinf
+    runtime: linux
     policy_mode: "${PIPER_VLA_POLICY_MODE:-openpi}"
     policy_host: "${PIPER_VLA_HOST:-127.0.0.1}"
     policy_port: "${PIPER_VLA_PORT:-8000}"
+    observation_format: aloha
     backend: "${PIPER_VLA_BACKEND:-sdk}"
     camera_backend: "${PIPER_VLA_CAMERA_BACKEND:-realsense}"
     left_can: "${PIPER_VLA_LEFT_CAN:-}"
     right_can: "${PIPER_VLA_RIGHT_CAN:-}"
-    desktop_config_path: "${PIPER_VLA_DESKTOP_CONFIG:-}"
+    desktop_config_path: "${PIPER_VLA_DESKTOP_CONFIG:-modules/SongLing_Arm/.work/data-collecting/desktop.json}"
     gripper_unit: meter
     hz: 30.0
+    interp_substeps: 5
+    chunk_size: 50
+    exec_chunk_size: 32
+    prefetch_lead_steps: 24
+    chunk_blend_steps: 6
+    lowpass_alpha: 0.95
+    # 首次在陌生桌面环境试跑时建议通过 PIPER_VLA_SPEED_RATIO=40 降速
+    speed_ratio: "${PIPER_VLA_SPEED_RATIO:-100}"
+    max_start_joint_diff_rad: 0.5
+    infer_timeout_s: 5.0
     allow_execute: "${PIPER_VLA_ALLOW_EXECUTE:-false}"
     default_execute: false
   peer_comm:
@@ -42,8 +54,16 @@ pilot:
 managed_services:
   apxinf_policy_server:
     description: "Partner B APXinf/OpenPI WebSocket server (port 8000)"
-    cwd: modules/SongLing_Arm/vla
-    argv: [python3, scripts/serve_policy_apxinf.py]
+    cwd: modules/SongLing_Arm/policies/openpi
+    argv:
+      - "${APXINF_PYTHON:-../../third_party/APXinf-robo/.venv/bin/python}"
+      - scripts/serve_policy_apxinf.py
+      - --model-dir
+      - "${APXINF_MODEL_DIR:-checkpoints/plate_transfer_v1_full_step4999_bf16}"
+      - --port
+      - "8000"
+      - --default-prompt
+      - "Pick up the plate from the rack with the left arm and place it flat on the table, then pick up the plate with the right arm and move it to the target area."
     endpoint: ws://127.0.0.1:8000
     auto_start: false
 

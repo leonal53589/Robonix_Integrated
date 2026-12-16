@@ -1,20 +1,20 @@
 description: 统一双臂 PiPER VLA 操作插件（Mock / Partner B Linux OpenPI / Partner A Windows ACT）
 requires: [system]
 exclusive: [arm]
-modules: [SongLing_Arm]
+modules: [SongLing_Arm, piper_sdk]
 files:
   - plugins/vla/package_manifest.yaml
   - plugins/vla/vla_skill/driver.py
   - plugins/vla/vla_skill/runner.py
   - integration/vla_mock.yaml
-  - modules/SongLing_Arm/vla/scripts/train_piper.py
-  - modules/SongLing_Arm/data-collecting/configs/dual_piperx.yaml
-  - modules/SongLing_Arm/data-collecting/piperx_toolkit/deploy/openpi_remote.py
-  - modules/SongLing_Arm/act/live_inference_windows.py
+  - modules/SongLing_Arm/policies/openpi/scripts/train_piper.py
+  - modules/SongLing_Arm/deploy/configs/dual_piperx.yaml
+  - modules/SongLing_Arm/piperx_toolkit/deploy/openpi_remote.py
+  - modules/SongLing_Arm/deploy/windows/live_inference_act.py
 thor_skills: [vla]
 external:
-  cwd: modules/SongLing_Arm/data-collecting
-  argv: [python3, scripts/deploy_openpi_bimanual.py, --config, ../../../integration/vla_mock.yaml, --backend, mock, --camera-backend, mock, --observation-format, piperx, --chunk-size, '50', --max-steps, '1']
+  cwd: modules/SongLing_Arm
+  argv: [python3, deploy/linux/deploy_openpi_bimanual.py, --config, ../../integration/vla_mock.yaml, --backend, mock, --camera-backend, mock, --observation-format, aloha, --chunk-size, '50', --max-steps, '1']
 skill_config:
   vla:
     adapter: mock

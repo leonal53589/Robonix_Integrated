@@ -1,3 +1,5 @@
+> **导航提示**：本目录为早期单臂 SSE 订阅联动示例。正式 Windows 双臂 ACT 部署与工位 A 配置请查看 [../../../integration/README.md](../../../integration/README.md) 与 [../../../modules/SongLing_Arm/policies/act/README.md](../../../modules/SongLing_Arm/policies/act/README.md)。
+
 # Windows 端（工位 B 固定 PiPER 机械臂）部署与订阅说明
 
 本目录可整份复制到伙伴的 **Windows 电脑** 上直接运行，包含两件事：

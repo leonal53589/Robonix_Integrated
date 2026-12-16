@@ -25,6 +25,7 @@ skill_config:
     mock_duration_s: 1.5
   vla:
     adapter: partner_b_linux_apxinf
+    runtime: linux
     policy_mode: openpi
     policy_host: 127.0.0.1
     policy_port: 8000
