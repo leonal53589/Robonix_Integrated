@@ -1012,7 +1012,7 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         cfg_act_default = VlaSkillConfig.from_dict({"policy_mode": "act", "runtime": "mock", "backend": "mock"})
         self.assertEqual(cfg_act_default.observation_format, "act")
 
-        #    (b) build_windows_deploy_argv forwards --max-steps, clamps --duration, and rejects unsupported policies
+        #    (b) build_windows_deploy_argv forwards --max-steps, preserves full timeout_s (no premature clamp during homing), and rejects unsupported policies
         cfg_win_steps = VlaSkillConfig(
             adapter="partner_a_win_act",
             policy_mode="act",
@@ -1027,7 +1027,37 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         self.assertIn("--max-steps", argv_steps)
         self.assertEqual(argv_steps[argv_steps.index("--max-steps") + 1], "1")
         dur_val = float(argv_steps[argv_steps.index("--duration") + 1])
-        self.assertLessEqual(dur_val, 2.0)
+        self.assertAlmostEqual(dur_val, 30.0, places=2)
+
+        #    (b2) unconfirmed Windows subprocess termination MUST downgrade to FAILED instead of CANCELED
+        class _StubbornProc:
+            pid = None
+            stdout = None
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                return None
+
+            def kill(self):
+                return None
+
+            def wait(self, timeout=None):
+                return 0
+
+        cancel_ev = threading.Event()
+        win_stubborn = PartnerAWinActAdapter(process_factory=lambda *a, **kw: _StubbornProc())
+        th_c = threading.Timer(0.05, cancel_ev.set)
+        th_c.start()
+        try:
+            res_st = win_stubborn.run_live_if_needed(
+                cfg_win_steps, "pick", max_steps=1, timeout_s=5.0, execute=True, cancel_event=cancel_ev
+            )
+        finally:
+            th_c.cancel()
+        self.assertIsNotNone(res_st)
+        self.assertEqual(res_st[0], "FAILED")
 
         try:
             register_policy_factory("rua", _FakeRuaFactory())

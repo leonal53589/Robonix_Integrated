@@ -10,7 +10,7 @@
 
 本系统在统一插件化仓库 [`Robonix_Integrated`](../) 上运行，面向实验室服务流水线场景：
 
-1. **产线端（Station B · 桌面对向 4 台 PiPER + Windows Robonix）**：自动生产出“糖果盘”，完工后通过多机通信接口向总控 / 移动机器人 A 发出产出完成信号。
+1. **产线端（工位 A · Windows Partner A ACT / 工位 B · Linux Thor Partner B π0.5）**：自动生产出“糖果盘”，完工后通过多机通信接口向总控 / 移动机器人发出产出完成信号。
 2. **移动机器人端（Robot A · Thor + Ranger Delta 底盘 + 双臂 PiPER 从臂 + ODIN1 + 相机）**：
    - 经**传统高精地图导航（`classic_nav`）**前往产线旁的**固定取盘预备工位 A**，确保每次位姿高度一致；
    - 收到“产线完成 + 本车已到位 A”握手信号后，触发 **VLA 抓取任务**拿取糖果盘；
@@ -126,9 +126,9 @@
   2. **合并 `SongLing_Arm` 双分支**：无损保留 Partner B 的 Linux SocketCAN 采集 + `APXinf-robo` 推理链，与 Partner A 的 `act/`、`windows_can.py`；
   3. **统一 `robonix/skill/vla` 契约与顶层机器人配置（`configs/robots/*.yaml`）**：产线工位机仅注册 `[peer_comm, vla]`，移动双臂机器人注册 `[peer_comm, nav_base, classic_nav, embodied_nav, vla]`；Partner A 与 Partner B 通过配置切换各自后端插件，共用同一仓库与同一套 Robonix 启动调度命令。
 
-### 5.5 双向多机握手扩展（Station B <-> Robot A）
-- 目前 [`workflow_events.py`](../examples/embodied_nav_multi_robot/scripts/workflow_events.py) 与 [`partner_windows/`](../examples/embodied_nav_multi_robot/partner_windows/) 已实现“Robot A 完成 -> 通知 Windows 伙伴端”。
-- 后续只需在总控 `web/server.py` 与 `supervisor` 中补齐反向入口（例如 `POST /api/station-b/ready` 或双向 SSE / MCP），并在统一 `peer_comm` 插件中固化 Skill 级实时停止（`/cancel`）转发，即可完成“**Station B 产出完成 -> Robot A 开始取盘 -> 客人桌前放盘**”全闭环。
+### 5.5 双向多机握手扩展（产线工位 A/B <-> 移动机器人）
+- 目前 [`workflow_events.py`](../examples/embodied_nav_multi_robot/scripts/workflow_events.py) 与 [`partner_windows/`](../examples/embodied_nav_multi_robot/partner_windows/) 已实现“移动机器人完成 -> 通知 Windows 工位端”。
+- 后续只需在总控 `web/server.py` 与 `supervisor` 中补齐反向入口（例如 `POST /api/station/ready` 或双向 SSE / MCP），并在统一 `peer_comm` 插件中固化 Skill 级实时停止（`/cancel`）转发，即可完成“**产线工位（Station A Windows / Station B Linux Thor）产出完成 -> 移动机器人开始取盘 -> 客人桌前放盘**”全闭环。
 
 ---
 

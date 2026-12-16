@@ -50,9 +50,6 @@ def build_windows_deploy_argv(
         else SONGLING_ROOT / "deploy_policy.py"
     )
     effective_timeout = max(1.0, float(timeout_s))
-    if max_steps > 0 and config.hz > 0.0:
-        step_budget_s = max(1.0, float(max_steps) / float(config.hz) + 1.0)
-        effective_timeout = min(effective_timeout, step_budget_s)
     argv = [
         python_executable,
         "-B",
@@ -190,25 +187,31 @@ class WindowsCandleRuntime:
         hard_deadline = t_start + float(timeout_s) + 5.0
         tail_lines: deque[str] = deque(maxlen=20)
 
-        def _terminate_proc() -> None:
+        def _terminate_proc() -> bool:
+            """Terminate subprocess tree and return True ONLY if process exit is confirmed."""
             if proc.poll() is not None:
-                return
+                return True
             pid = getattr(proc, "pid", None)
+            tree_kill_ok = True
             try:
                 if self._process_factory is None and isinstance(pid, int) and pid > 0:
                     if sys.platform == "win32":
-                        subprocess.run(
+                        res = subprocess.run(
                             ["taskkill", "/PID", str(pid), "/T", "/F"],
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
                             timeout=5.0,
                             check=False,
                         )
+                        if res.returncode != 0 and proc.poll() is None:
+                            tree_kill_ok = False
+                            proc.kill()
                     else:
                         os.killpg(os.getpgid(pid), signal.SIGTERM)
                 else:
                     proc.terminate()
                 proc.wait(timeout=3.0)
+                return tree_kill_ok and proc.poll() is not None
             except Exception:  # noqa: BLE001
                 try:
                     if self._process_factory is None and isinstance(pid, int) and pid > 0 and sys.platform != "win32":
@@ -216,19 +219,30 @@ class WindowsCandleRuntime:
                     else:
                         proc.kill()
                     proc.wait(timeout=2.0)
+                    return tree_kill_ok and proc.poll() is not None
                 except Exception:  # noqa: BLE001
-                    pass
+                    return proc.poll() is not None
 
         try:
             while proc.poll() is None:
                 if cancel_event.is_set():
-                    _terminate_proc()
+                    stopped = _terminate_proc()
+                    if not stopped:
+                        return (
+                            "FAILED",
+                            f"failed to confirm termination of Windows ACT/CAN subprocess tree after {time.monotonic() - t_start:.2f}s",
+                        )
                     return (
                         "CANCELED",
                         f"canceled Windows ACT/CAN subprocess cleanly after {time.monotonic() - t_start:.2f}s",
                     )
                 if time.monotonic() >= hard_deadline:
-                    _terminate_proc()
+                    stopped = _terminate_proc()
+                    if not stopped:
+                        return (
+                            "FAILED",
+                            f"Windows ACT/CAN subprocess exceeded timeout {timeout_s:.1f}s and termination could not be confirmed",
+                        )
                     return (
                         "TIMEOUT",
                         f"Windows ACT/CAN subprocess exceeded timeout {timeout_s:.1f}s",
