@@ -14,6 +14,7 @@ plugins:
 skill_config:
   vla:
     adapter: partner_a_win_act
+    runtime: windows
     policy_mode: "${ROBONIX_VLA_POLICY_MODE:-act}"
     policy_host: "${ROBONIX_VLA_HOST:-127.0.0.1}"
     policy_port: "${ROBONIX_VLA_PORT:-8002}"

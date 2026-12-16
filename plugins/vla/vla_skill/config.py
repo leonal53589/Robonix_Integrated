@@ -11,18 +11,24 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-VALID_ADAPTERS = ("auto", "mock", "partner_b_linux_apxinf", "partner_a_win_act")
+VALID_ADAPTERS = ("auto", "composed", "mock", "partner_b_linux_apxinf", "partner_a_win_act")
+VALID_RUNTIMES = ("auto", "mock", "linux", "windows")
 VALID_POLICY_MODES = ("mock", "openpi", "act")
 VALID_ACTION_MODES = ("absolute_joint", "absolute_eef", "smooth_eef", "delta_eef")
 VALID_BACKENDS = ("mock", "sdk", "windows_can")
 VALID_CAMERA_BACKENDS = ("mock", "realsense", "opencv")
 VALID_GRIPPER_UNITS = ("meter", "norm")
-VALID_OBSERVATION_FORMATS = ("aloha", "piperx")
+VALID_OBSERVATION_FORMATS = ("aloha", "piperx", "act")
 MAX_INTERP_SUBSTEPS = 10
+
+# Extra System 1 policies (e.g. "rua", "wam") can register themselves dynamically here.
+EXTRA_POLICY_MODES: set[str] = set()
 
 ADAPTER_ALIASES = {
     "": "auto",
     "auto": "auto",
+    "composed": "composed",
+    "orthogonal": "composed",
     "mock": "mock",
     "linux": "partner_b_linux_apxinf",
     "openpi": "partner_b_linux_apxinf",
@@ -35,6 +41,18 @@ ADAPTER_ALIASES = {
     "win_act": "partner_a_win_act",
     "partner_a": "partner_a_win_act",
     "partner_a_win_act": "partner_a_win_act",
+}
+
+RUNTIME_ALIASES = {
+    "": "auto",
+    "auto": "auto",
+    "mock": "mock",
+    "linux": "linux",
+    "linux_socketcan": "linux",
+    "socketcan": "linux",
+    "windows": "windows",
+    "win": "windows",
+    "windows_candle": "windows",
 }
 
 
@@ -51,19 +69,32 @@ def find_robonix_root(start: Path | None = None) -> Path:
 
 ROBONIX_ROOT = find_robonix_root()
 SONGLING_ROOT = ROBONIX_ROOT / "modules" / "SongLing_Arm"
-TOOLKIT_ROOT = SONGLING_ROOT / "data-collecting"
+TOOLKIT_ROOT = SONGLING_ROOT if (SONGLING_ROOT / "piperx_toolkit").is_dir() else (SONGLING_ROOT / "data-collecting")
+
+
+def _default_env_config_path() -> str:
+    canonical = SONGLING_ROOT / "deploy" / "configs" / "dual_piperx.yaml"
+    if canonical.is_file():
+        return str(canonical)
+    return str(SONGLING_ROOT / "data-collecting" / "configs" / "dual_piperx.yaml")
+
+
+def _openpi_client_src_path() -> Path:
+    canonical = SONGLING_ROOT / "policies" / "openpi" / "packages" / "openpi-client" / "src"
+    if canonical.is_dir():
+        return canonical
+    return SONGLING_ROOT / "vla" / "packages" / "openpi-client" / "src"
 
 
 def ensure_songling_paths() -> None:
     """Inject SongLing_Arm SDK paths lazily without shadowing Robonix core packages."""
-    # 单一 piper_sdk 优先级：优先使用 SongLing_Arm 内置版本（含 msg_v3），仅在其不存在时回退主仓 modules/piper_sdk
     songling_piper_sdk = SONGLING_ROOT / "piper_sdk"
     piper_sdk_dir = songling_piper_sdk if songling_piper_sdk.is_dir() else (ROBONIX_ROOT / "modules" / "piper_sdk")
     candidates = (
-        SONGLING_ROOT / "vla" / "packages" / "openpi-client" / "src",
+        _openpi_client_src_path(),
         piper_sdk_dir,
-        TOOLKIT_ROOT,
         SONGLING_ROOT,
+        SONGLING_ROOT / "data-collecting",
     )
     for path in candidates:
         if path.is_dir() and str(path) not in sys.path:
@@ -131,7 +162,7 @@ def _resolve_repo_path(raw: str) -> str:
     p = Path(raw)
     if p.is_absolute():
         return str(p)
-    for base in (ROBONIX_ROOT, SONGLING_ROOT, TOOLKIT_ROOT):
+    for base in (ROBONIX_ROOT, SONGLING_ROOT, SONGLING_ROOT / "data-collecting"):
         cand = (base / p).resolve()
         if cand.exists():
             return str(cand)
@@ -149,10 +180,11 @@ def check_tcp_endpoint(host: str, port: int, timeout_s: float = 2.0) -> tuple[bo
 
 @dataclass
 class VlaSkillConfig:
-    """Unified VLA Skill runtime configuration across Partner A, Partner B, and Mock."""
+    """Unified VLA Skill runtime configuration (orthogonal `runtime × policy_mode` + legacy adapter aliases)."""
 
     adapter: str = "auto"
-    policy_mode: str = "mock"       # "mock" | "openpi" | "act"
+    runtime: str = "auto"           # "auto" | "mock" | "linux" | "windows"
+    policy_mode: str = "mock"       # "mock" | "openpi" | "act" | registered custom policies
     policy_host: str = "127.0.0.1"
     policy_port: int = 8000
     observation_format: str = "aloha"
@@ -166,9 +198,7 @@ class VlaSkillConfig:
     infer_timeout_s: float = 5.0
 
     # Hardware environment configuration (default mock + dry-run for safety)
-    env_config_path: str = field(
-        default_factory=lambda: str(TOOLKIT_ROOT / "configs" / "dual_piperx.yaml")
-    )
+    env_config_path: str = field(default_factory=_default_env_config_path)
     desktop_config_path: str = ""
     backend: str = "mock"           # "mock" | "sdk" | "windows_can"
     camera_backend: str = "mock"    # "mock" | "realsense" | "opencv"
@@ -196,8 +226,11 @@ class VlaSkillConfig:
     def __post_init__(self) -> None:
         if self.adapter not in VALID_ADAPTERS:
             raise ValueError(f"不支持的 adapter={self.adapter!r}，可选 {VALID_ADAPTERS}")
-        if self.policy_mode not in VALID_POLICY_MODES:
-            raise ValueError(f"不支持的 policy_mode={self.policy_mode!r}，可选 {VALID_POLICY_MODES}")
+        if self.runtime not in VALID_RUNTIMES:
+            raise ValueError(f"不支持的 runtime={self.runtime!r}，可选 {VALID_RUNTIMES}")
+        allowed_policies = (*VALID_POLICY_MODES, *sorted(EXTRA_POLICY_MODES))
+        if self.policy_mode not in allowed_policies:
+            raise ValueError(f"不支持的 policy_mode={self.policy_mode!r}，可选 {allowed_policies}")
         if self.backend not in VALID_BACKENDS:
             raise ValueError(f"不支持的 backend={self.backend!r}，可选 {VALID_BACKENDS}")
         if self.camera_backend not in VALID_CAMERA_BACKENDS:
@@ -244,11 +277,22 @@ class VlaSkillConfig:
             )
         if int(self.chunk_blend_steps) < 0:
             raise ValueError("chunk_blend_steps 不能为负数")
+
+        # Orthogonal runtime vs hardware backend checks
+        if self.runtime == "linux" and self.backend == "windows_can":
+            raise ValueError("runtime='linux' 不支持 backend='windows_can'")
+        if self.runtime == "windows" and self.backend == "sdk":
+            raise ValueError("runtime='windows' 不支持 Linux SocketCAN backend='sdk'")
+        if self.runtime == "mock" and self.backend != "mock":
+            raise ValueError(f"runtime='mock' 仅允许 backend='mock'，当前为 {self.backend!r}")
+
+        # Legacy adapter compatibility guards (preserved for Partner A/B configs & tests)
         if self.adapter == "partner_b_linux_apxinf" and (
             self.backend == "windows_can" or self.policy_mode == "act"
         ):
             raise ValueError(
-                f"partner_b_linux_apxinf 不支持组合 backend={self.backend!r}, policy_mode={self.policy_mode!r}"
+                f"partner_b_linux_apxinf 不支持组合 backend={self.backend!r}, policy_mode={self.policy_mode!r}；"
+                "若需在 Linux 上运行 ACT 或其他策略，请改用 adapter='auto' + runtime='linux'"
             )
         if self.adapter == "partner_a_win_act" and self.backend == "sdk":
             raise ValueError("partner_a_win_act 不支持 Linux SocketCAN backend='sdk'")
@@ -268,12 +312,21 @@ class VlaSkillConfig:
             raise ValueError(f"不支持的 adapter={raw_adapter!r}，可选 {sorted(set(ADAPTER_ALIASES))}")
         adapter = ADAPTER_ALIASES[raw_adapter]
 
+        raw_runtime = _as_str(
+            cfg.get("runtime"),
+            os.environ.get("ROBONIX_VLA_RUNTIME", os.environ.get("PIPER_VLA_RUNTIME", "auto")),
+        ).lower()
+        if raw_runtime not in RUNTIME_ALIASES:
+            raise ValueError(f"不支持的 runtime={raw_runtime!r}，可选 {sorted(set(RUNTIME_ALIASES))}")
+        runtime = RUNTIME_ALIASES[raw_runtime]
+
         policy_mode = _as_str(
-            cfg.get("policy_mode"),
+            cfg.get("policy_mode", cfg.get("policy")),
             os.environ.get("ROBONIX_VLA_POLICY_MODE", os.environ.get("PIPER_VLA_POLICY_MODE", "mock")),
         ).lower()
-        if policy_mode not in VALID_POLICY_MODES:
-            raise ValueError(f"不支持的 policy_mode={policy_mode!r}，可选 {VALID_POLICY_MODES}")
+        allowed_policies = (*VALID_POLICY_MODES, *sorted(EXTRA_POLICY_MODES))
+        if policy_mode not in allowed_policies:
+            raise ValueError(f"不支持的 policy_mode={policy_mode!r}，可选 {allowed_policies}")
 
         backend = _as_str(
             cfg.get("backend"),
@@ -307,6 +360,7 @@ class VlaSkillConfig:
 
         return cls(
             adapter=adapter,
+            runtime=runtime,
             policy_mode=policy_mode,
             policy_host=_as_str(
                 cfg.get("policy_host"),
@@ -323,7 +377,7 @@ class VlaSkillConfig:
             chunk_blend_steps=_as_int(cfg.get("chunk_blend_steps"), 4),
             infer_timeout_s=_as_float(cfg.get("infer_timeout_s"), 5.0),
             env_config_path=_resolve_repo_path(
-                _as_str(cfg.get("env_config_path"), str(TOOLKIT_ROOT / "configs" / "dual_piperx.yaml"))
+                _as_str(cfg.get("env_config_path"), _default_env_config_path())
             ),
             desktop_config_path=_resolve_repo_path(
                 _as_str(

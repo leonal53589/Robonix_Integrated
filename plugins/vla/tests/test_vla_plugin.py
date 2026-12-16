@@ -371,7 +371,7 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         from io import StringIO
 
         # 1. Verify SongLing_Arm CaptureSession preserves `can_worker_target` for Partner A
-        capture_py = SKILL_ROOT.parents[1] / "modules/SongLing_Arm/data-collecting/piperx_toolkit/capture.py"
+        capture_py = SKILL_ROOT.parents[1] / "modules/SongLing_Arm/piperx_toolkit/capture.py"
         tree = ast.parse(capture_py.read_text(encoding="utf-8"))
         cap_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CaptureSession")
         init_fn = next(m for m in cap_cls.body if isinstance(m, ast.FunctionDef) and m.name == "__init__")
@@ -875,6 +875,137 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
         release_stop.set()
         _, state_sc, detail_sc = _wait_terminal(mgr_stop_cancel, rid_sc)
         self.assertEqual(state_sc, "CANCELED", detail_sc)
+
+    def test_orthogonal_runtime_policy_composition_and_act_wire_contract(self) -> None:
+        from vla_skill.adapters import ComposedVlaAdapter
+        from vla_skill.config import EXTRA_POLICY_MODES
+        from vla_skill.policies import POLICY_REGISTRY, register_policy_factory
+
+        # 1. Cross-platform composition: Linux runtime + ACT policy is now supported cleanly
+        cfg_linux_act = VlaSkillConfig(
+            adapter="auto",
+            runtime="linux",
+            policy_mode="act",
+            backend="mock",
+            camera_backend="mock",
+            policy_port=8002,
+            observation_format="act",
+        )
+        adapter_linux_act = select_adapter(cfg_linux_act)
+        self.assertIsInstance(adapter_linux_act, ComposedVlaAdapter)
+        self.assertEqual(adapter_linux_act.name, "linux+act")
+
+        # 2. Mock runtime + ACT policy sends exact ACT server camera keys (cam_high, ...) & 320x240 CHW
+        from vla_skill.config import ensure_songling_paths
+
+        ensure_songling_paths()
+        from openpi_client import msgpack_numpy
+        from websockets.sync.server import serve
+
+        received = []
+
+        def act_handler(ws):
+            ws.send(
+                msgpack_numpy.packb(
+                    {
+                        "model_type": "act",
+                        "action_horizon": 50,
+                        "action_dim": 14,
+                        "joint_unit": "radian",
+                        "gripper_unit": "meter",
+                        "action_mode": "absolute_joint",
+                        "observation_format": "act",
+                        "image_size": [240, 320],
+                    }
+                )
+            )
+            try:
+                for raw in ws:
+                    obs = msgpack_numpy.unpackb(raw)
+                    received.append(obs)
+                    ws.send(msgpack_numpy.packb({"actions": np.zeros((50, 14), dtype=np.float32)}))
+            except Exception:
+                return
+
+        with serve(act_handler, "127.0.0.1", 0) as server:
+            port = server.socket.getsockname()[1]
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            try:
+                cfg_mock_act = VlaSkillConfig(
+                    adapter="composed",
+                    runtime="mock",
+                    policy_mode="act",
+                    backend="mock",
+                    camera_backend="mock",
+                    policy_host="127.0.0.1",
+                    policy_port=port,
+                    observation_format="act",
+                    hz=100.0,
+                )
+                mgr_act = VlaRunManager(cfg_mock_act, adapter=select_adapter(cfg_mock_act))
+                ok, rid, detail = mgr_act.start_run("pick", max_steps=2, timeout_s=5.0, execute=False)
+                self.assertTrue(ok, detail)
+                _, state, detail = _wait_terminal(mgr_act, rid)
+                self.assertEqual(state, "SUCCEEDED", detail)
+            finally:
+                server.shutdown()
+                th.join(timeout=2)
+
+        self.assertGreaterEqual(len(received), 1)
+        self.assertEqual(
+            set(received[0]["images"].keys()),
+            {"cam_high", "cam_left_wrist", "cam_right_wrist"},
+        )
+        for key in ("cam_high", "cam_left_wrist", "cam_right_wrist"):
+            self.assertEqual(received[0]["images"][key].shape, (3, 240, 320))
+
+        # 3. Live Windows CAN refuses mock policy
+        cfg_win_mock = VlaSkillConfig(
+            adapter="partner_a_win_act",
+            policy_mode="mock",
+            backend="windows_can",
+            camera_backend="opencv",
+            allow_execute=True,
+        )
+        win_adapter = PartnerAWinActAdapter(process_factory=lambda *a, **kw: None)
+        res = win_adapter.run_live_if_needed(
+            cfg_win_mock,
+            "pick",
+            max_steps=5,
+            timeout_s=5.0,
+            execute=True,
+            cancel_event=threading.Event(),
+        )
+        self.assertIsNotNone(res)
+        self.assertEqual(res[0], "FAILED")
+
+        # 4. Dynamic registration of a new System 1 policy (e.g. 'rua') without touching runtimes
+        class _FakeRuaFactory:
+            name = "rua"
+
+            def check_ready(self, _cfg):
+                return True, "rua stub ready"
+
+            def build_policy(self, _cfg, _prompt, *, execute=False):
+                return _SlowPolicy()
+
+        try:
+            register_policy_factory("rua", _FakeRuaFactory())
+            cfg_rua = VlaSkillConfig.from_dict(
+                {"runtime": "mock", "policy_mode": "rua", "backend": "mock", "hz": 100.0}
+            )
+            adapter_rua = select_adapter(cfg_rua)
+            self.assertIsInstance(adapter_rua, ComposedVlaAdapter)
+            self.assertEqual(adapter_rua.name, "mock+rua")
+            mgr_rua = VlaRunManager(cfg_rua, adapter=adapter_rua)
+            ok, rid, detail = mgr_rua.start_run("pick", max_steps=2, timeout_s=5.0, execute=False)
+            self.assertTrue(ok, detail)
+            _, state, detail = _wait_terminal(mgr_rua, rid)
+            self.assertEqual(state, "SUCCEEDED", detail)
+        finally:
+            POLICY_REGISTRY.pop("rua", None)
+            EXTRA_POLICY_MODES.discard("rua")
 
 
 if __name__ == "__main__":

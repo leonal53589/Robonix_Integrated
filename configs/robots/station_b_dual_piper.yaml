@@ -14,6 +14,7 @@ plugins:
 skill_config:
   vla:
     adapter: partner_b_linux_apxinf
+    runtime: linux
     policy_mode: "${PIPER_VLA_POLICY_MODE:-openpi}"
     policy_host: "${PIPER_VLA_HOST:-127.0.0.1}"
     policy_port: "${PIPER_VLA_PORT:-8000}"
@@ -53,9 +54,9 @@ pilot:
 managed_services:
   apxinf_policy_server:
     description: "Partner B APXinf/OpenPI WebSocket server (port 8000)"
-    cwd: modules/SongLing_Arm/vla
+    cwd: modules/SongLing_Arm/policies/openpi
     argv:
-      - "${APXINF_PYTHON:-../third_party/APXinf-robo/.venv/bin/python}"
+      - "${APXINF_PYTHON:-../../third_party/APXinf-robo/.venv/bin/python}"
       - scripts/serve_policy_apxinf.py
       - --model-dir
       - "${APXINF_MODEL_DIR:-checkpoints/plate_transfer_v1_full_step4999_bf16}"
