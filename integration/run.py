@@ -32,9 +32,8 @@ def command(result, target, prompt=""):
         args = list(spec["argv"])
         if target == "vla":
             args[0] = sys.executable
-            canonical_client = ROOT / "modules/SongLing_Arm/policies/openpi/packages/openpi-client/src"
-            client = canonical_client if canonical_client.is_dir() else (ROOT / "modules/SongLing_Arm/vla/packages/openpi-client/src")
-            extra = os.pathsep.join([str(ROOT / "modules/SongLing_Arm"), str(client)])
+            client = ROOT / "modules/SongLing_Arm/policies/openpi/packages/openpi-client/src"
+            extra = os.pathsep.join([str(ROOT / "modules/SongLing_Arm"), str(ROOT / "modules/piper_sdk"), str(client)])
             env["PYTHONPATH"] = extra + os.pathsep + env.get("PYTHONPATH", "")
             args += ["--prompt", prompt]
     elif target == "console" and "embodied" in result["selected"]:

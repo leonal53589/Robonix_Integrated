@@ -161,11 +161,9 @@ class WindowsCandleRuntime:
         extra_paths = [
             str(SONGLING_ROOT),
             str(SONGLING_ROOT.parent / "piper_sdk"),
-            str(SONGLING_ROOT / "piper_sdk"),
             str(SONGLING_ROOT / "deploy" / "windows"),
             str(SONGLING_ROOT / "policies" / "openpi" / "scripts"),
             str(SONGLING_ROOT / "policies" / "openpi" / "packages" / "openpi-client" / "src"),
-            str(SONGLING_ROOT / "data-collecting"),
         ]
         env["PYTHONPATH"] = os.pathsep.join([*extra_paths, env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
 

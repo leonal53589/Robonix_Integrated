@@ -10,8 +10,7 @@ from websockets.sync.server import serve
 import manage
 import run
 
-_CANONICAL_CLIENT = manage.ROOT / "modules/SongLing_Arm/policies/openpi/packages/openpi-client/src"
-CLIENT = _CANONICAL_CLIENT if _CANONICAL_CLIENT.is_dir() else (manage.ROOT / "modules/SongLing_Arm/vla/packages/openpi-client/src")
+CLIENT = manage.ROOT / "modules/SongLing_Arm/policies/openpi/packages/openpi-client/src"
 sys.path.insert(0, str(CLIENT))
 from openpi_client import msgpack_numpy
 

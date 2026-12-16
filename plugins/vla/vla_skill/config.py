@@ -69,32 +69,24 @@ def find_robonix_root(start: Path | None = None) -> Path:
 
 ROBONIX_ROOT = find_robonix_root()
 SONGLING_ROOT = ROBONIX_ROOT / "modules" / "SongLing_Arm"
-TOOLKIT_ROOT = SONGLING_ROOT if (SONGLING_ROOT / "piperx_toolkit").is_dir() else (SONGLING_ROOT / "data-collecting")
+TOOLKIT_ROOT = SONGLING_ROOT
 
 
 def _default_env_config_path() -> str:
-    canonical = SONGLING_ROOT / "deploy" / "configs" / "dual_piperx.yaml"
-    if canonical.is_file():
-        return str(canonical)
-    return str(SONGLING_ROOT / "data-collecting" / "configs" / "dual_piperx.yaml")
+    return str(SONGLING_ROOT / "deploy" / "configs" / "dual_piperx.yaml")
 
 
 def _openpi_client_src_path() -> Path:
-    canonical = SONGLING_ROOT / "policies" / "openpi" / "packages" / "openpi-client" / "src"
-    if canonical.is_dir():
-        return canonical
-    return SONGLING_ROOT / "vla" / "packages" / "openpi-client" / "src"
+    return SONGLING_ROOT / "policies" / "openpi" / "packages" / "openpi-client" / "src"
 
 
 def ensure_songling_paths() -> None:
     """Inject SongLing_Arm SDK paths lazily without shadowing Robonix core packages."""
-    shared_piper_sdk = ROBONIX_ROOT / "modules" / "piper_sdk"
-    piper_sdk_dir = shared_piper_sdk if shared_piper_sdk.is_dir() else (SONGLING_ROOT / "piper_sdk")
+    piper_sdk_dir = ROBONIX_ROOT / "modules" / "piper_sdk"
     candidates = (
         _openpi_client_src_path(),
         piper_sdk_dir,
         SONGLING_ROOT,
-        SONGLING_ROOT / "data-collecting",
     )
     for path in candidates:
         if path.is_dir() and str(path) not in sys.path:
