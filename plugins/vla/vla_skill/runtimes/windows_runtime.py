@@ -188,7 +188,7 @@ class WindowsCandleRuntime:
         tail_lines: deque[str] = deque(maxlen=20)
 
         def _terminate_proc() -> bool:
-            """Terminate subprocess tree and return True ONLY if process exit is confirmed."""
+            """Terminate subprocess tree and return True ONLY if process-tree exit is confirmed."""
             if proc.poll() is not None:
                 return True
             pid = getattr(proc, "pid", None)
@@ -196,6 +196,7 @@ class WindowsCandleRuntime:
             try:
                 if self._process_factory is None and isinstance(pid, int) and pid > 0:
                     if sys.platform == "win32":
+                        tree_kill_ok = False
                         res = subprocess.run(
                             ["taskkill", "/PID", str(pid), "/T", "/F"],
                             stdout=subprocess.DEVNULL,
@@ -203,8 +204,9 @@ class WindowsCandleRuntime:
                             timeout=5.0,
                             check=False,
                         )
-                        if res.returncode != 0 and proc.poll() is None:
-                            tree_kill_ok = False
+                        if res.returncode == 0:
+                            tree_kill_ok = True
+                        elif proc.poll() is None:
                             proc.kill()
                     else:
                         os.killpg(os.getpgid(pid), signal.SIGTERM)
@@ -213,6 +215,8 @@ class WindowsCandleRuntime:
                 proc.wait(timeout=3.0)
                 return tree_kill_ok and proc.poll() is not None
             except Exception:  # noqa: BLE001
+                if self._process_factory is None and sys.platform == "win32":
+                    tree_kill_ok = False
                 try:
                     if self._process_factory is None and isinstance(pid, int) and pid > 0 and sys.platform != "win32":
                         os.killpg(os.getpgid(pid), signal.SIGKILL)
@@ -221,7 +225,7 @@ class WindowsCandleRuntime:
                     proc.wait(timeout=2.0)
                     return tree_kill_ok and proc.poll() is not None
                 except Exception:  # noqa: BLE001
-                    return proc.poll() is not None
+                    return False
 
         try:
             while proc.poll() is None:
