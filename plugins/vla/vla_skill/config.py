@@ -358,6 +358,7 @@ class VlaSkillConfig:
         raw_channels = cfg.get("win_can_channels") or cfg.get("can_channels") or []
         win_can_channels = [str(ch).strip() for ch in raw_channels if str(ch).strip()]
 
+        default_obs_format = "act" if policy_mode == "act" else "aloha"
         return cls(
             adapter=adapter,
             runtime=runtime,
@@ -367,7 +368,7 @@ class VlaSkillConfig:
                 os.environ.get("ROBONIX_VLA_HOST", os.environ.get("PIPER_VLA_HOST", "127.0.0.1")),
             ),
             policy_port=_as_int(cfg.get("policy_port"), int(env_port)),
-            observation_format=_as_str(cfg.get("observation_format"), "aloha").lower(),
+            observation_format=_as_str(cfg.get("observation_format"), default_obs_format).lower(),
             image_resize=_as_int(cfg.get("image_resize"), 224),
             action_dim=_as_int(cfg.get("action_dim"), 14),
             chunk_size=_as_int(cfg.get("chunk_size"), 50),

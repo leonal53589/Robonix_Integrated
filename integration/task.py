@@ -36,8 +36,8 @@ def main():
     parser.add_argument("--execute", action="store_true", help="request physical actuation for vla/run (requires allow_execute=true)")
     parser.add_argument("--policy", action="store_true", help="use loopback policy with synthetic input (legacy vla_legacy)")
     args = parser.parse_args()
-    if args.policy and (args.name not in ("vla", "vla_legacy") or args.action != "start"):
-        parser.error("--policy requires vla/vla_legacy start")
+    if args.policy and (args.name != "vla_legacy" or args.action != "start"):
+        parser.error("--policy only applies to vla_legacy start (for vla/run configure policy_mode in configs/robots/*.yaml)")
     if args.action == "start":
         if args.name == "vla":
             if not args.text:

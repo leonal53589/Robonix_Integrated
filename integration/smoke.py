@@ -1,4 +1,4 @@
-"""Check native RPC lifecycles on a dedicated loopback Atlas without hardware."""
+"""Check native RPC lifecycles on a dedicated loopback Atlas (run with bench_mock to stay 100% hardware-free)."""
 import asyncio
 import os
 import sys

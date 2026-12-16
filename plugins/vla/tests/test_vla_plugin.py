@@ -1007,6 +1007,85 @@ class TestUnifiedVlaPlugin(unittest.TestCase):
             POLICY_REGISTRY.pop("rua", None)
             EXTRA_POLICY_MODES.discard("rua")
 
+        # 5. P0/P1 audit regressions:
+        #    (a) ACT config defaults observation_format='act' matching serve_act.py
+        cfg_act_default = VlaSkillConfig.from_dict({"policy_mode": "act", "runtime": "mock", "backend": "mock"})
+        self.assertEqual(cfg_act_default.observation_format, "act")
+
+        #    (b) build_windows_deploy_argv forwards --max-steps, clamps --duration, and rejects unsupported policies
+        cfg_win_steps = VlaSkillConfig(
+            adapter="partner_a_win_act",
+            policy_mode="act",
+            backend="windows_can",
+            camera_backend="opencv",
+            hz=30.0,
+            allow_execute=True,
+        )
+        argv_steps = build_windows_deploy_argv(
+            cfg_win_steps, "pick", execute=True, timeout_s=30.0, max_steps=1
+        )
+        self.assertIn("--max-steps", argv_steps)
+        self.assertEqual(argv_steps[argv_steps.index("--max-steps") + 1], "1")
+        dur_val = float(argv_steps[argv_steps.index("--duration") + 1])
+        self.assertLessEqual(dur_val, 2.0)
+
+        try:
+            register_policy_factory("rua", _FakeRuaFactory())
+            cfg_win_rua = VlaSkillConfig(
+                adapter="composed",
+                runtime="windows",
+                policy_mode="rua",
+                backend="windows_can",
+                camera_backend="opencv",
+                allow_execute=True,
+            )
+            with self.assertRaises(ValueError):
+                build_windows_deploy_argv(cfg_win_rua, "pick", execute=True, timeout_s=10.0)
+        finally:
+            POLICY_REGISTRY.pop("rua", None)
+            EXTRA_POLICY_MODES.discard("rua")
+
+        #    (c) preflight calls policy.reset() so ACT doesn't consume row 1 on step 0
+        reset_called = {"count": 0}
+
+        class _ResetTrackingPolicy(_SlowPolicy):
+            def get_server_metadata(self):
+                return {
+                    "gripper_unit": "meter",
+                    "joint_unit": "radian",
+                    "action_dim": 14,
+                    "action_mode": "absolute_joint",
+                    "observation_format": "act",
+                    "action_horizon": 50,
+                }
+
+            def reset(self) -> None:
+                reset_called["count"] += 1
+
+        class _ExecEnv(_FakeEnv):
+            def enable_arms(self) -> None:
+                return
+
+            def check_cameras_healthy(self) -> None:
+                return
+
+            def validate_action(self, action, action_mode: str = "absolute_joint") -> None:
+                return
+
+            def safe_stop(self) -> bool:
+                return True
+
+        mgr_reset = VlaRunManager(
+            VlaSkillConfig(hz=200.0, allow_execute=True, observation_format="act"),
+            env_factory=lambda _c, _e: _ExecEnv(),
+            policy_factory=lambda _c, _p: _ResetTrackingPolicy(),
+        )
+        ok_r, rid_r, _ = mgr_reset.start_run("pick", max_steps=1, timeout_s=3.0, execute=True)
+        self.assertTrue(ok_r)
+        _, state_r, detail_r = _wait_terminal(mgr_reset, rid_r)
+        self.assertEqual(state_r, "SUCCEEDED", detail_r)
+        self.assertEqual(reset_called["count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

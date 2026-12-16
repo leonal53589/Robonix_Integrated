@@ -1,8 +1,9 @@
-"""Windows candle CAN dual-arm robot runtime (policy-agnostic)."""
+"""Windows candle CAN dual-arm robot runtime (policy-agnostic for supported Windows entrypoints)."""
 
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -12,6 +13,8 @@ from typing import Any, Callable
 from ..adapters.base import FallbackActionSmoother
 from ..adapters.mock_adapter import MockDualArmEnv
 from ..config import SONGLING_ROOT, VlaSkillConfig
+
+SUPPORTED_WINDOWS_LIVE_POLICIES = ("act", "openpi")
 
 
 class _WindowsPreviewMockEnv(MockDualArmEnv):
@@ -32,14 +35,24 @@ def build_windows_deploy_argv(
     *,
     execute: bool,
     timeout_s: float,
+    max_steps: int = 0,
     python_executable: str = sys.executable,
 ) -> list[str]:
     """Build Partner A's exact CLI invocation for deploy_act.py / deploy_policy.py."""
+    if config.policy_mode not in SUPPORTED_WINDOWS_LIVE_POLICIES:
+        raise ValueError(
+            f"windows live execute 仅支持 policy_mode={SUPPORTED_WINDOWS_LIVE_POLICIES}，"
+            f"当前为 {config.policy_mode!r}，拒绝回退到不匹配的 OpenPI 脚本"
+        )
     script = (
         SONGLING_ROOT / "deploy_act.py"
         if config.policy_mode == "act"
         else SONGLING_ROOT / "deploy_policy.py"
     )
+    effective_timeout = max(1.0, float(timeout_s))
+    if max_steps > 0 and config.hz > 0.0:
+        step_budget_s = max(1.0, float(max_steps) / float(config.hz) + 1.0)
+        effective_timeout = min(effective_timeout, step_budget_s)
     argv = [
         python_executable,
         "-B",
@@ -47,7 +60,7 @@ def build_windows_deploy_argv(
         "--execute" if execute else "--preview",
         "--headless",
         "--duration",
-        f"{max(1.0, float(timeout_s)):.2f}",
+        f"{effective_timeout:.2f}",
         "--host",
         config.policy_host,
         "--port",
@@ -55,6 +68,8 @@ def build_windows_deploy_argv(
         "--inference-hz",
         f"{max(0.0, float(config.hz)):.2f}",
     ]
+    if max_steps > 0:
+        argv.extend(["--max-steps", str(int(max_steps))])
     if prompt.strip():
         argv.extend(["--prompt", prompt.strip()])
     return argv
@@ -71,6 +86,11 @@ class WindowsCandleRuntime:
     def check_ready(self, config: VlaSkillConfig) -> tuple[bool, str]:
         if config.backend == "sdk":
             return False, "windows runtime 不支持 Linux SocketCAN backend='sdk'"
+        if config.backend == "windows_can" and config.policy_mode not in ("mock", *SUPPORTED_WINDOWS_LIVE_POLICIES):
+            return (
+                False,
+                f"windows runtime 暂不支持 policy_mode={config.policy_mode!r} 实机执行（仅支持 {SUPPORTED_WINDOWS_LIVE_POLICIES}）",
+            )
         if config.backend == "windows_can" and sys.platform != "win32" and self._process_factory is None:
             return (
                 False,
@@ -82,6 +102,10 @@ class WindowsCandleRuntime:
         if execute and config.backend == "windows_can":
             if config.policy_mode == "mock":
                 raise ValueError("实机执行模式（backend='windows_can', execute=True）禁止使用 mock 策略")
+            if config.policy_mode not in SUPPORTED_WINDOWS_LIVE_POLICIES:
+                raise ValueError(
+                    f"windows runtime 暂不支持 policy_mode={config.policy_mode!r} 实机执行"
+                )
             if sys.platform != "win32" and self._process_factory is None:
                 raise RuntimeError("windows runtime live execute requires Windows host")
         return _WindowsPreviewMockEnv(config)
@@ -116,6 +140,11 @@ class WindowsCandleRuntime:
                 "FAILED",
                 "实机执行模式（backend='windows_can', execute=True）禁止使用 mock 策略",
             )
+        if config.policy_mode not in SUPPORTED_WINDOWS_LIVE_POLICIES:
+            return (
+                "FAILED",
+                f"windows live execute 仅支持 policy_mode={SUPPORTED_WINDOWS_LIVE_POLICIES}，当前为 {config.policy_mode!r}",
+            )
         if sys.platform != "win32" and self._process_factory is None:
             return (
                 "FAILED",
@@ -129,6 +158,7 @@ class WindowsCandleRuntime:
             prompt,
             execute=True,
             timeout_s=timeout_s,
+            max_steps=max_steps,
         )
         env = os.environ.copy()
         extra_paths = [
@@ -163,12 +193,28 @@ class WindowsCandleRuntime:
         def _terminate_proc() -> None:
             if proc.poll() is not None:
                 return
+            pid = getattr(proc, "pid", None)
             try:
-                proc.terminate()
+                if self._process_factory is None and isinstance(pid, int) and pid > 0:
+                    if sys.platform == "win32":
+                        subprocess.run(
+                            ["taskkill", "/PID", str(pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=5.0,
+                            check=False,
+                        )
+                    else:
+                        os.killpg(os.getpgid(pid), signal.SIGTERM)
+                else:
+                    proc.terminate()
                 proc.wait(timeout=3.0)
             except Exception:  # noqa: BLE001
                 try:
-                    proc.kill()
+                    if self._process_factory is None and isinstance(pid, int) and pid > 0 and sys.platform != "win32":
+                        os.killpg(os.getpgid(pid), signal.SIGKILL)
+                    else:
+                        proc.kill()
                     proc.wait(timeout=2.0)
                 except Exception:  # noqa: BLE001
                     pass

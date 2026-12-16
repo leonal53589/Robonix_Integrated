@@ -64,12 +64,12 @@
         │
         ▼
 [Stage 1: 协同准备（并行）]
-   ├─ 产线 Station B (Windows Robonix / 4臂): 制作并摆放糖果盘 -> 发送 CANDY_READY
-   └─ 移动机器人 A (classic_nav): 固定位姿前往 Station A (x_A, y_A, yaw_A) -> 停稳 ARRIVED_AT_A
+   ├─ 产线工位（Station A Windows ACT / Station B Linux Thor π0.5）: 制作并摆放糖果盘 -> 发送 CANDY_READY
+   └─ 移动机器人 A (classic_nav): 固定位姿前往取盘预备工位 (x_A, y_A, yaw_A) -> 停稳 ARRIVED_AT_A
         │
         ▼ (双条件握手门禁: ARRIVED_AT_A && CANDY_READY)
 [Stage 2: VLA 取盘]
-   机器人 A 调用 robonix/skill/vla/infer (pick) -> 抓取糖果盘并收拢至安全运输姿态 -> PICK_SUCCEEDED
+   机器人 A 调用 robonix/skill/vla/run (pick) -> 抓取糖果盘并收拢至安全运输姿态 -> PICK_SUCCEEDED
         │
         ▼
 [Stage 3: 传统导航 · 载盘转场]
@@ -83,7 +83,7 @@
         │
         ▼ (到达反馈触发自身 Robonix Executor 下一节点)
 [Stage 5: VLA 放盘递送 -> 归位待命]
-   机器人 A 调用 robonix/skill/vla/infer (place) -> 将糖果盘放至客人面前桌面、双臂回安全位
+   机器人 A 调用 robonix/skill/vla/run (place) -> 将糖果盘放至客人面前桌面、双臂回安全位
    -> 可选 classic_nav 返回待命位 / Station A，准备下一轮
 ```
 
@@ -91,9 +91,9 @@
 
 | 通信边界 | 方向 | 推荐接口与契约 | 携带关键信息 |
 | --- | --- | --- | --- |
-| **产线完成 -> 机器人 A 开始取盘** | Windows Station B -> 机器人 A Supervisor / Atlas | 复用/扩展现有 SSE / Webhook 或 MCP `peer_receiver`（建议定义统一工位事件 `station_b_candy_ready`） | `batch_id`, `tray_pose_hint`, `ready: true`, `timestamp_ms` |
-| **机器人 A 内部阶段流转** | `Executor` RTDL DAG / `Supervisor` | `classic_nav/navigate(/status)` -> `vla/infer(/status)` -> `embodied_nav/navigate(/status)` | `state=SUCCEEDED`, `pose(x,y,yaw)`, `front_obstacle_x_m`, `result_json` |
-| **到人完成 -> 放盘 VLA** | `embodied_nav` -> 总控 -> `vla` | 具身导航返还 `SUCCEEDED` 与 `front_obstacle_x_m` 后，总控作为强前置条件触发放盘 `vla/infer` | `person_pose_hint`, `front_obstacle_x_m`, `prompt="place candy tray on table"` |
+| **产线完成 -> 机器人 A 开始取盘** | 产线工位 A (Windows) / B (Linux Thor) -> 机器人 A Supervisor / Atlas | 统一 MCP `robonix/skill/peer_comm/{notify,station_ready}`（及兼容 SSE / Webhook） | `batch_id`, `tray_pose_hint`, `ready: true`, `timestamp_ms` |
+| **机器人 A 内部阶段流转** | `Executor` RTDL DAG / `Supervisor` | `classic_nav/navigate(/status)` -> `vla/run(/status)` -> `embodied_nav/navigate(/status)` | `state=SUCCEEDED`, `pose(x,y,yaw)`, `front_obstacle_x_m`, `result_json` |
+| **到人完成 -> 放盘 VLA** | `embodied_nav` -> 总控 -> `vla` | 具身导航返还 `SUCCEEDED` 与 `front_obstacle_x_m` 后，总控作为强前置条件触发放盘 `vla/run` | `person_pose_hint`, `front_obstacle_x_m`, `prompt="place candy tray on table"` |
 
 ---
 

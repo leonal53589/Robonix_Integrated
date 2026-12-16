@@ -42,4 +42,5 @@ class ActPolicyFactory:
             port=config.policy_port,
             prompt=prompt,
             exec_chunk_size=config.exec_chunk_size,
+            infer_timeout_s=min(float(config.infer_timeout_s), float(config.default_timeout_s)),
         )

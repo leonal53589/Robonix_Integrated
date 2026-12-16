@@ -522,6 +522,9 @@ class VlaRunManager:
                     max_start_joint_diff_rad=self.config.max_start_joint_diff_rad,
                 )
 
+                reset_fn = getattr(policy, "reset", None)
+                if callable(reset_fn):
+                    reset_fn()
                 if hasattr(policy, "action_queue"):
                     policy.action_queue.clear()
                 if hasattr(policy, "_step_index"):

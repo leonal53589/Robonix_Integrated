@@ -100,13 +100,17 @@ def main():
             lock = (
                 Path(os.getenv("XDG_RUNTIME_DIR", str(Path.home())))
                 / f".robonix-{resource}.lock"
-            ).open("a")
+            ).open("a+b")
             try:
                 if fcntl is not None:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 else:
                     import msvcrt
 
+                    if lock.tell() == 0:
+                        lock.write(b"\0")
+                        lock.flush()
+                    lock.seek(0)
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             except (BlockingIOError, OSError):
                 sys.exit(f"resource busy: {resource}")
