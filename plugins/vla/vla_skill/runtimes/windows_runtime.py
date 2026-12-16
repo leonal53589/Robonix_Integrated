@@ -160,6 +160,7 @@ class WindowsCandleRuntime:
         env = os.environ.copy()
         extra_paths = [
             str(SONGLING_ROOT),
+            str(SONGLING_ROOT.parent / "piper_sdk"),
             str(SONGLING_ROOT / "piper_sdk"),
             str(SONGLING_ROOT / "deploy" / "windows"),
             str(SONGLING_ROOT / "policies" / "openpi" / "scripts"),

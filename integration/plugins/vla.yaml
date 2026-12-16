@@ -1,7 +1,7 @@
 description: 统一双臂 PiPER VLA 操作插件（Mock / Partner B Linux OpenPI / Partner A Windows ACT）
 requires: [system]
 exclusive: [arm]
-modules: [SongLing_Arm]
+modules: [SongLing_Arm, piper_sdk]
 files:
   - plugins/vla/package_manifest.yaml
   - plugins/vla/vla_skill/driver.py

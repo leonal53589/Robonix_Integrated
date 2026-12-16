@@ -26,9 +26,9 @@ if [[ -z "$ROBONIX_API_PATH" ]]; then
     fi
 fi
 
-PIPER_SDK_PATH="$SDK_ROOT/piper_sdk"
+PIPER_SDK_PATH="$ROBONIX_ROOT/modules/piper_sdk"
 if [[ ! -d "$PIPER_SDK_PATH" ]]; then
-    PIPER_SDK_PATH="$ROBONIX_ROOT/modules/piper_sdk"
+    PIPER_SDK_PATH="$SDK_ROOT/piper_sdk"
 fi
 
 OPENPI_CLIENT_SRC="$SDK_ROOT/policies/openpi/packages/openpi-client/src"

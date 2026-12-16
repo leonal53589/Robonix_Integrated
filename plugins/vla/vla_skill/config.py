@@ -88,8 +88,8 @@ def _openpi_client_src_path() -> Path:
 
 def ensure_songling_paths() -> None:
     """Inject SongLing_Arm SDK paths lazily without shadowing Robonix core packages."""
-    songling_piper_sdk = SONGLING_ROOT / "piper_sdk"
-    piper_sdk_dir = songling_piper_sdk if songling_piper_sdk.is_dir() else (ROBONIX_ROOT / "modules" / "piper_sdk")
+    shared_piper_sdk = ROBONIX_ROOT / "modules" / "piper_sdk"
+    piper_sdk_dir = shared_piper_sdk if shared_piper_sdk.is_dir() else (SONGLING_ROOT / "piper_sdk")
     candidates = (
         _openpi_client_src_path(),
         piper_sdk_dir,

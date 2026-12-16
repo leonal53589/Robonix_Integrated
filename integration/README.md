@@ -82,7 +82,7 @@ PYTHONNOUSERSITE=1 python3 -m unittest discover -s plugins/peer_comm/tests -v
 PYTHONPATH=integration PYTHONNOUSERSITE=1 python3 -m unittest test_robot_configs test_vla test_jobs -v
 
 # 3. 机械臂子模块全量回归（含兼容垫片与 ACT 客户端契约测试）
-PYTHONPATH=modules/SongLing_Arm:modules/SongLing_Arm/piper_sdk:modules/SongLing_Arm/policies/openpi/packages/openpi-client/src \
+PYTHONPATH=modules/SongLing_Arm:modules/piper_sdk:modules/SongLing_Arm/policies/openpi/packages/openpi-client/src \
   modules/SongLing_Arm/.venv/bin/python -B -m unittest discover -s modules/SongLing_Arm/tests -p "test_*.py" -v
 ```
 
