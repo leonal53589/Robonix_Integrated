@@ -1,4 +1,4 @@
-[插件化系统架构与开发规范](plugins/README.md) · [机器人集成指南 · 导航、固定动作、VLA 与多机协同](integration/README.md)
+> **团队集成唯一导航入口**：先看 [integration/README.md](integration/README.md)（按角色直达工位 A Windows / 工位 B Linux Thor / 移动车导航 / 机械臂研发与新策略接入） · [插件架构与开发规范](plugins/README.md) · [机械臂子模块导航](modules/SongLing_Arm/README.md)
 
 <p align="center">
   <img src="images/robonix-logo.svg" alt="Robonix" width="420" />

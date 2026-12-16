@@ -65,8 +65,8 @@ ss -tln | grep ':8000 ' || echo "not listening"
 tail -n 30 /tmp/apxinf_robonix_step4999.log 2>/dev/null || true
 
 # 若未运行，从新仓库常驻拉起 Step 4999 BF16 服务（仅监听 127.0.0.1:8000）
-cd ~/Robonix_Integrated/modules/SongLing_Arm/vla
-nohup ../third_party/APXinf-robo/.venv/bin/python \
+cd ~/Robonix_Integrated/modules/SongLing_Arm/policies/openpi
+nohup ../../third_party/APXinf-robo/.venv/bin/python \
   scripts/serve_policy_apxinf.py \
   --model-dir checkpoints/plate_transfer_v1_full_step4999_bf16 \
   --precision bf16 \
@@ -89,7 +89,7 @@ kill "$(cat /tmp/apxinf_robonix_step4999.pid)"
 ### 4.1 无上电干跑（先验证相机、CAN 反馈、模型输出与首步偏差）
 ```bash
 cd ~/Robonix_Integrated/modules/SongLing_Arm
-.venv-ctrl/bin/python data-collecting/scripts/deploy_openpi_bimanual.py \
+.venv-ctrl/bin/python deploy/linux/deploy_openpi_bimanual.py \
   --desktop-config .work/data-collecting/desktop.json \
   --backend sdk --camera-backend realsense \
   --gripper-unit meter --observation-format aloha \
@@ -106,7 +106,7 @@ cd ~/Robonix_Integrated/modules/SongLing_Arm
 确认工作区清空、双臂不在示教模式、**硬件急停开关触手可及**后执行：
 ```bash
 cd ~/Robonix_Integrated/modules/SongLing_Arm
-.venv-ctrl/bin/python data-collecting/scripts/deploy_openpi_bimanual.py \
+.venv-ctrl/bin/python deploy/linux/deploy_openpi_bimanual.py \
   --desktop-config .work/data-collecting/desktop.json \
   --backend sdk --camera-backend realsense \
   --gripper-unit meter --observation-format aloha \

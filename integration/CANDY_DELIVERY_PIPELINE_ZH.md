@@ -1,7 +1,8 @@
 # 双臂移动机器人“产线取糖果盘 -> 待客桌寻人递送”系统化流程与混合导航设计文档
 
-> **文档定位**：[`Robonix_Integrated`](../README.md) 仓库后续所有导航标定、混合导航整合、多机协同与 VLA 递送开发的**主蓝图与执行基准文档**。  
-> **当前版本**：v0.2（2026-12-14 更新：工位 A 两段靠台与「A 出站直退转向 → 免绕行 G 直接具身直达人前 0.5 m」已实车验收；下一阶段重点为统一系统主体插件化架构，详见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](PLUGIN_ARCHITECTURE_PLAN_ZH.md)）
+> **文档定位**：[`Robonix_Integrated`](../README.md) 仓库导航标定、混合导航整合与糖果递送流程蓝图（全仓总导航见 [integration/README.md](README.md)，插件架构见 [plugins/README.md](../plugins/README.md)）。
+> **术语统一说明**：本仓角色配置统一约定 **工位 A（`station_a_windows.yaml`）= Windows Partner A (ACT)**，**工位 B（`station_b_dual_piper.yaml`）= Linux Thor Partner B (π0.5/APXinf)**；VLA 统一契约已收口为 **`robonix/skill/vla/run`**（原早期草稿中的 `vla/infer` 已废弃）。
+> **历史归档**：早期阶段性改造计划已归档至 [docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md](docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md)。
 
 ---
 
@@ -120,7 +121,7 @@
 
 ### 5.4 `vla` Skill 从当前 `mock` 收敛为“统一系统插件 + 双后端（Partner A / Partner B）”
 - 当前仓库内并存三套臂/VLA 入口：主仓库 `examples/.../skills/vla`（`mock` 合成观测）、`SongLing_Arm@main`（Partner A Windows CAN + ACT）与 `SongLing_Arm@feat/linux-collect-vla-opt`（Partner B 已跑通全量训练的 `APXinf-robo` + 自带 `third_party/robonix` 子模块与 `piper_vla` skill）。
-- **最优统一改造方案**（完整计划见 [PLUGIN_ARCHITECTURE_PLAN_ZH.md](PLUGIN_ARCHITECTURE_PLAN_ZH.md)）：
+- **最优统一改造方案**（已落地至 [plugins/README.md](../plugins/README.md)，原规划归档见 [docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md](docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md)）：
   1. **系统主体归位**：去掉 `SongLing_Arm` 内部嵌套的 `third_party/robonix` 子模块，由顶层 `Robonix_Integrated` 统一作为系统核心（参考 [`26-Auto-aim_leg`](/home/leona/WorkingSpace/other/Auto_Aim/26-Auto-aim_leg/README.md) 的 `Core + app_plugin + 顶层配置装配` 模式）；
   2. **合并 `SongLing_Arm` 双分支**：无损保留 Partner B 的 Linux SocketCAN 采集 + `APXinf-robo` 推理链，与 Partner A 的 `act/`、`windows_can.py`；
   3. **统一 `robonix/skill/vla` 契约与顶层机器人配置（`configs/robots/*.yaml`）**：产线工位机仅注册 `[peer_comm, vla]`，移动双臂机器人注册 `[peer_comm, nav_base, classic_nav, embodied_nav, vla]`；Partner A 与 Partner B 通过配置切换各自后端插件，共用同一仓库与同一套 Robonix 启动调度命令。
@@ -138,7 +139,7 @@
 ✅ Step 3-4: 实车标定工位 A (station_a.npz, 误差 < 1.1 cm) 与待客桌区域 (lab_scene.yaml) 完成
 ✅ Step 5:   打通「A 两段靠台 -> 直退 22 cm 原地转向朝向待客区 -> map_nav2 免扫圈直达人前 0.5 m」
              （并验证 VGICP min_overlap_8cm=0.56 动态桌人旁不丢锁、目标刷新防抖全程零卡顿）
-▶ Step 6（下一里程碑 — 详见 PLUGIN_ARCHITECTURE_PLAN_ZH.md）:
+▶ Step 6（下一里程碑 — 详见 docs/archive/PLUGIN_ARCHITECTURE_PLAN_ZH.md 与 plugins/README.md）:
    6.1 合并 SongLing_Arm main(Partner A) 与 feat/linux-collect-vla-opt(Partner B)，剔除反向 robonix 嵌套
    6.2 将 piper_vla / ACT 统一收敛至 Robonix_Integrated 插件层，拆分各自 adapter
    6.3 新增 configs/robots/*.yaml 顶层角色装配（产线臂 A/B 仅配 VLA+通讯；移动车配导航+VLA+通讯）

@@ -1,3 +1,5 @@
+> **导航提示**：本文件为早期单机联调记录（当时将 Windows 端暂称“工位 B”）。当前全仓正式角色命名统一为 **工位 A = Windows (`station_a_windows.yaml`)、工位 B = Linux Thor (`station_b_dual_piper.yaml`)**，请以总入口 [../../integration/README.md](../../integration/README.md) 为准。
+
 # 移动机器人 A（具身导航 + 从臂）与工位 B（Windows 固定机械臂）联动使用手册
 
 本文档精简说明两件事：
